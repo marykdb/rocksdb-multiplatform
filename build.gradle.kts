@@ -130,19 +130,16 @@ abstract class DownloadRocksdbTask : DefaultTask() {
         }
 
         val metadataFile = File(destination, ".rocksdb-prebuilt")
-        val metadataMatches = metadataFile.isFile &&
-            metadataFile.readText(Charsets.UTF_8).trim() == expectedMarker
-        if (metadataMatches && missingBundleFiles(destination).isEmpty()) {
-            return
-        }
-
         val downloadDir = archiveDirectory.get().asFile
         downloadDir.mkdirs()
 
+        // Gradle tracks changes to the extracted output. A task execution must repair it.
         val zipFile = File(downloadDir, artifactName)
 
-        if (!metadataMatches && shaValue == null && zipFile.exists()) {
-            zipFile.delete()
+        if (shaValue == null && zipFile.exists() &&
+            (!metadataFile.isFile || metadataFile.readText(Charsets.UTF_8).trim() != expectedMarker)
+        ) {
+            Files.delete(zipFile.toPath())
         }
 
         if (!zipFile.exists()) {

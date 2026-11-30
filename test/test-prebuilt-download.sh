@@ -45,6 +45,10 @@ test -s "$output_bundle/lib/libsnappy.a"
 download "$checksum"
 test -s "$output_bundle/lib/libsnappy.a"
 
+printf 'damaged\n' > "$output_bundle/lib/libsnappy.a"
+download "$checksum"
+cmp "$source_bundle/lib/libsnappy.a" "$output_bundle/lib/libsnappy.a"
+
 rm "$source_bundle/lib/libsnappy.a"
 checksum="$(pack_and_hash)"
 if download "$checksum" > "$ROCKSDB_PREBUILT_TEST/incomplete.log" 2>&1; then
