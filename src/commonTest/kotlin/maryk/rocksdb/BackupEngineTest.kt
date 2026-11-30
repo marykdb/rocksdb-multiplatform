@@ -2,7 +2,6 @@ package maryk.rocksdb
 
 import maryk.createFolder
 import maryk.rocksdb.util.createTestDBFolder
-import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -218,8 +217,7 @@ class BackupEngineTest {
         }
     }
 
-//    @Test Disabled: Not reliable on native...
-    @Suppress("unused")
+    @Test
     fun backupDbWithMetadata() {
         // Open empty database.
         Options().setCreateIfMissing(true).use { opt ->
@@ -227,13 +225,14 @@ class BackupEngineTest {
                 // Fill database with some test values
                 prepareDatabase(db)
 
-                // Create two backups
+                val metadata = "backup metadata – café"
                 BackupEngineOptions(
                     createBackupFolder()
                 ).use { bopt ->
                     openBackupEngine(opt.getEnv(), bopt).use { be ->
-                        val metadata = Random.nextInt().toString()
                         be.createNewBackupWithMetadata(db, metadata, true)
+                    }
+                    openBackupEngine(opt.getEnv(), bopt).use { be ->
                         val backupInfoList = verifyNumberOfValidBackups(be, 1)
                         assertEquals(metadata, backupInfoList[0].appMetadata())
                     }
