@@ -4,14 +4,11 @@ import maryk.rocksdb.Status
 import maryk.rocksdb.getStatusCode
 import maryk.rocksdb.getStatusSubCode
 
-fun convertToStatus(error: String): Status? {
-    val regex = Regex("""^\[(\d+)\|(\d+)]\s*(.+)$""")
-    val matchResult = regex.find(error)
+private val statusPattern = Regex("""\[(\d+)\|(\d+)] ?(.*)""", RegexOption.DOT_MATCHES_ALL)
 
-    return if (matchResult != null) {
-        val (code, subcode, message) = matchResult.destructured
-        Status(getStatusCode(code.toByte()), getStatusSubCode(subcode.toByte()), message)
-    } else {
-        null
-    }
+fun convertToStatus(error: String): Status? {
+    val (code, subcode, message) = statusPattern.matchEntire(error)?.destructured ?: return null
+    val statusCode = code.toUByteOrNull() ?: return null
+    val statusSubCode = subcode.toUByteOrNull() ?: return null
+    return Status(getStatusCode(statusCode.toByte()), getStatusSubCode(statusSubCode.toByte()), message)
 }

@@ -394,6 +394,17 @@ class AdditionalIsolationNativeTest {
     }
 
     @Test
+    fun nativeStatusPreservesMultilineMessagesAndUnsignedCodes() {
+        val message = "Resource busy:\nsecond line"
+        val busy = requireNotNull(convertToStatus("[11|0] $message"))
+        assertEquals(StatusCode.Busy, busy.getCode())
+        assertEquals(message, busy.getState())
+        val unknown = requireNotNull(convertToStatus("[255|128] future status"))
+        assertEquals(StatusCode.Undefined, unknown.getCode())
+        assertEquals(StatusSubCode.Undefined, unknown.getSubCode())
+    }
+
+    @Test
     fun configuredDatabaseEnvironmentIsReturned() {
         getDefaultEnv().use { base ->
             MemEnv(base).use { env ->

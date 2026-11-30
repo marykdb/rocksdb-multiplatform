@@ -18,7 +18,6 @@ import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
-import kotlinx.cinterop.allocPointerTo
 import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.convert
 import kotlinx.cinterop.get
@@ -28,7 +27,6 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.set
 import kotlinx.cinterop.staticCFunction
-import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
 import maryk.ByteBuffer
 import maryk.asSizeT
@@ -39,6 +37,7 @@ import maryk.toCheckedLong
 import maryk.toUByte
 import maryk.usePointer
 import maryk.usePointers
+import maryk.wrapWithNullErrorThrower
 import maryk.wrapWithErrorThrower
 import maryk.wrapWithMultiErrorThrower
 import platform.posix.size_tVar
@@ -452,55 +451,25 @@ actual class Transaction(
     }
 
     actual fun get(readOptions: ReadOptions, columnFamilyHandle: ColumnFamilyHandle, key: ByteArray): ByteArray? =
-        memScoped {
+        wrapWithNullErrorThrower { error ->
             checkOpenForRead(readOptions)
             checkOpenColumnFamily(columnFamilyHandle)
-            val errPtr = allocPointerTo<ByteVar>()
-            errPtr.value = null
-            val value = key.usePointer { keyPointer ->
+            key.usePointer { keyPointer ->
                 rocksdb.rocksdb_transaction_get_pinned_cf(
-                    native,
-                    readOptions.native,
-                    columnFamilyHandle.native,
-                    keyPointer,
-                    key.size.asSizeT(),
-                    errPtr.ptr
+                    native, readOptions.native, columnFamilyHandle.native,
+                    keyPointer, key.size.asSizeT(), error,
                 )
-            }
-            errPtr.value?.let { error ->
-                val message = try {
-                    error.toKString()
-                } finally {
-                    rocksdb.rocksdb_free(error)
-                }
-                throw RocksDBException(message)
-            }
-            value?.usePinnedSlice { it.toByteArray() }
+            }?.usePinnedSlice { it.toByteArray() }
         }
 
     actual fun get(readOptions: ReadOptions, key: ByteArray): ByteArray? =
-        memScoped {
+        wrapWithNullErrorThrower { error ->
             checkOpenForRead(readOptions)
-            val errPtr = allocPointerTo<ByteVar>()
-            errPtr.value = null
-            val value = key.usePointer { keyPointer ->
+            key.usePointer { keyPointer ->
                 rocksdb.rocksdb_transaction_get_pinned(
-                    native,
-                    readOptions.native,
-                    keyPointer,
-                    key.size.asSizeT(),
-                    errPtr.ptr
+                    native, readOptions.native, keyPointer, key.size.asSizeT(), error,
                 )
-            }
-            errPtr.value?.let { error ->
-                val message = try {
-                    error.toKString()
-                } finally {
-                    rocksdb.rocksdb_free(error)
-                }
-                throw RocksDBException(message)
-            }
-            value?.usePinnedSlice { it.toByteArray() }
+            }?.usePinnedSlice { it.toByteArray() }
         }
 
     actual fun get(opt: ReadOptions, key: ByteArray, value: ByteArray): GetStatus = memScoped {
@@ -670,65 +639,30 @@ actual class Transaction(
         key: ByteArray,
         exclusive: Boolean,
         doValidate: Boolean,
-    ): ByteArray? = memScoped {
+    ): ByteArray? = wrapWithNullErrorThrower { error ->
         checkOpenForRead(readOptions)
         checkOpenColumnFamily(columnFamilyHandle)
-        // Allocate error pointer and length holder.
-        val errPtr = allocPointerTo<ByteVar>()
-        errPtr.value = null
-        // Call the native function using the correct parameter ordering:
-        // txn, options, column_family, key, klen, vlen, exclusive, errptr
-        val value = key.usePointer { keyPointer ->
-            rocksdb.rocksdb_transaction_get_pinned_for_update_cf(
-                native,
-                readOptions.native,
-                columnFamilyHandle.native,
-                keyPointer,
-                key.size.asSizeT(),
-                if (exclusive) 1.toUByte() else 0.toUByte(),
-                errPtr.ptr
+        key.usePointer { keyPointer ->
+            rocksdb.rocksdb_transaction_get_pinned_for_update_cf_with_validation(
+                native, readOptions.native, columnFamilyHandle.native,
+                keyPointer, key.size.asSizeT(),
+                if (exclusive) 1.toUByte() else 0.toUByte(), doValidate, error,
             )
-        }
-        errPtr.value?.let { error ->
-            val message = try {
-                error.toKString()
-            } finally {
-                rocksdb.rocksdb_free(error)
-            }
-            throw RocksDBException(message)
-        }
-        value?.usePinnedSlice { it.toByteArray() }
+        }?.usePinnedSlice { it.toByteArray() }
     }
 
     actual fun getForUpdate(
         readOptions: ReadOptions,
         key: ByteArray,
         exclusive: Boolean
-    ): ByteArray? = memScoped {
+    ): ByteArray? = wrapWithNullErrorThrower { error ->
         checkOpenForRead(readOptions)
-        val errPtr = allocPointerTo<ByteVar>()
-        errPtr.value = null
-        // Call the native function using the correct parameter ordering:
-        // txn, options, key, klen, vlen, exclusive, errptr
-        val value = key.usePointer { keyPointer ->
+        key.usePointer { keyPointer ->
             rocksdb.rocksdb_transaction_get_pinned_for_update(
-                native,
-                readOptions.native,
-                keyPointer,
-                key.size.asSizeT(),
-                if (exclusive) 1.toUByte() else 0.toUByte(),
-                errPtr.ptr
+                native, readOptions.native, keyPointer, key.size.asSizeT(),
+                if (exclusive) 1.toUByte() else 0.toUByte(), error,
             )
-        }
-        errPtr.value?.let { error ->
-            val message = try {
-                error.toKString()
-            } finally {
-                rocksdb.rocksdb_free(error)
-            }
-            throw RocksDBException(message)
-        }
-        value?.usePinnedSlice { it.toByteArray() }
+        }?.usePinnedSlice { it.toByteArray() }
     }
 
     actual fun getForUpdate(
@@ -738,7 +672,7 @@ actual class Transaction(
         value: ByteArray,
         exclusive: Boolean
     ): GetStatus = memScoped {
-        val result = getForUpdate(readOptions, columnFamilyHandle, key, exclusive, doValidate = false)
+        val result = getForUpdate(readOptions, columnFamilyHandle, key, exclusive, doValidate = true)
         if (result == null) {
             GetStatus(Status(StatusCode.NotFound, StatusSubCode.None, null), 0)
         } else {
@@ -788,7 +722,7 @@ actual class Transaction(
         key: ByteBuffer,
         value: ByteBuffer,
         exclusive: Boolean,
-    ): GetStatus = getForUpdate(readOptions, columnFamilyHandle, key, value, exclusive, doValidate = false)
+    ): GetStatus = getForUpdate(readOptions, columnFamilyHandle, key, value, exclusive, doValidate = true)
 
     actual fun getForUpdate(
         readOptions: ReadOptions,

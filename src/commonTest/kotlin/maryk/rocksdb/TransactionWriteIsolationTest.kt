@@ -1,5 +1,6 @@
 package maryk.rocksdb
 
+import maryk.wrapByteBuffer
 import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -58,6 +59,40 @@ class TransactionWriteIsolationTest {
                     }
                     delete(key)
                     assertNull(if (family == null) db.get(key) else db.get(family, key))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun getForUpdateHonorsSnapshotValidation() = withDatabase { db, cf ->
+        val transactionDb = db as TransactionDB
+        val key = "key".encodeToByteArray()
+        val latest = "latest".encodeToByteArray()
+        db.put(cf, key, "before".encodeToByteArray())
+        WriteOptions().use { writes ->
+            ReadOptions().use { reads ->
+                TransactionOptions().setSetSnapshot(true).use { options ->
+                    transactionDb.beginTransaction(writes, options).use { transaction ->
+                        db.put(cf, key, latest)
+                        val conflict = assertFailsWith<RocksDBException> {
+                            transaction.getForUpdate(reads, cf, key, true, true)
+                        }
+                        assertEquals(StatusCode.Busy, conflict.getStatus()?.getCode())
+                        val arrayConflict = assertFailsWith<RocksDBException> {
+                            transaction.getForUpdate(reads, cf, key, ByteArray(latest.size), true)
+                        }
+                        assertEquals(StatusCode.Busy, arrayConflict.getStatus()?.getCode())
+                        wrapByteBuffer(key) { keyBuffer ->
+                            wrapByteBuffer(ByteArray(latest.size)) { valueBuffer ->
+                                val bufferConflict = assertFailsWith<RocksDBException> {
+                                    transaction.getForUpdate(reads, cf, keyBuffer, valueBuffer, true)
+                                }
+                                assertEquals(StatusCode.Busy, bufferConflict.getStatus()?.getCode())
+                            }
+                        }
+                        assertContentEquals(latest, transaction.getForUpdate(reads, cf, key, true, false))
+                    }
                 }
             }
         }
