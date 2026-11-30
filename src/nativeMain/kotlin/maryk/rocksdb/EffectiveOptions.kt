@@ -21,7 +21,7 @@ actual fun RocksDB.effectiveDBOptions(): Map<String, String> = withLifecycleLock
 
 actual fun RocksDB.effectiveColumnFamilyOptions(columnFamilyHandle: ColumnFamilyHandle?): Map<String, String> = withLifecycleLock {
     checkOwningHandle()
-    columnFamilyHandle?.checkOwningHandle()
+    columnFamilyHandle?.let(::checkOpenColumnFamily)
     val source = Unit.wrapWithNullErrorThrower { error ->
         rocksdb_get_mutable_cf_options_string(native, columnFamilyHandle?.native, error)
     } ?: error("RocksDB returned a null column family options snapshot")

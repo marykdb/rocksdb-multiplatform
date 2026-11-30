@@ -29,7 +29,7 @@ internal constructor(
     ): ExportImportFilesMetaData {
         checkOwningHandle()
         owner.checkOwningHandle()
-        columnFamilyHandle.checkOwningHandle()
+        owner.checkOpenColumnFamily(columnFamilyHandle)
         val metadata = Unit.wrapWithNullErrorThrower { error ->
             rocksdb_checkpoint_export_column_family(native, columnFamilyHandle.native, exportPath.checkedNativePath(), error)
         } ?: throw RocksDBException("Unable to export column family to $exportPath")

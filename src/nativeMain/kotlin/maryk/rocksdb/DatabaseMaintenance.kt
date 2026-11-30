@@ -67,7 +67,7 @@ actual fun RocksDB.approximateSizes(ranges: List<Range>, vararg sizeApproximatio
     approximateSizes(null, ranges, *sizeApproximationFlags)
 actual fun RocksDB.approximateSizes(columnFamilyHandle: ColumnFamilyHandle?, ranges: List<Range>, vararg sizeApproximationFlags: SizeApproximationFlag): LongArray = memScoped {
     checkOwningHandle()
-    columnFamilyHandle?.checkOwningHandle()
+    columnFamilyHandle?.let(::checkOpenColumnFamily)
     require(sizeApproximationFlags.any { it != SizeApproximationFlag.NONE }) { "Select files and/or memtables for size estimation" }
     if (ranges.isEmpty()) return@memScoped LongArray(0)
     if (columnFamilyHandle == null) return@memScoped getDefaultColumnFamily().use {
@@ -88,7 +88,7 @@ actual fun RocksDB.compactFiles(options: CompactionOptions, inputFileNames: List
 actual fun RocksDB.compactFiles(options: CompactionOptions, columnFamilyHandle: ColumnFamilyHandle?, inputFileNames: List<String>, outputLevel: Int, outputPathId: Int): List<String> = memScoped {
     checkOwningHandle()
     options.checkOwningHandle()
-    columnFamilyHandle?.checkOwningHandle()
+    columnFamilyHandle?.let(::checkOpenColumnFamily)
     require(inputFileNames.none { '\u0000' in it }) { "SST filename contains NUL" }
     val config = requireNotNull(rocksdb_compaction_options_create())
     try {
@@ -110,7 +110,7 @@ actual fun RocksDB.compactFiles(options: CompactionOptions, columnFamilyHandle: 
 
 actual fun RocksDB.approximateMemTableStats(range: Range, columnFamilyHandle: ColumnFamilyHandle?): MemTableStats = memScoped {
     checkOwningHandle()
-    columnFamilyHandle?.checkOwningHandle()
+    columnFamilyHandle?.let(::checkOpenColumnFamily)
     val bounds = NativeRanges(this, listOf(range))
     val count = alloc<uint64_tVar>()
     val size = alloc<uint64_tVar>()
@@ -135,7 +135,7 @@ private fun copyTableProperties(collection: CPointer<rocksdb_table_properties_co
 
 actual fun RocksDB.tableProperties(columnFamilyHandle: ColumnFamilyHandle?): Map<String, TableProperties> {
     checkOwningHandle()
-    columnFamilyHandle?.checkOwningHandle()
+    columnFamilyHandle?.let(::checkOpenColumnFamily)
     return copyTableProperties(requireNotNull(wrapWithNullErrorThrower {
         if (columnFamilyHandle == null) rocksdb_get_properties_of_all_tables(native, it)
         else rocksdb_get_properties_of_all_tables_cf(native, columnFamilyHandle.native, it)
@@ -143,7 +143,7 @@ actual fun RocksDB.tableProperties(columnFamilyHandle: ColumnFamilyHandle?): Map
 }
 actual fun RocksDB.clipColumnFamily(columnFamilyHandle: ColumnFamilyHandle, begin: ByteArray, end: ByteArray) {
     checkOwningHandle()
-    columnFamilyHandle.checkOwningHandle()
+    checkOpenColumnFamily(columnFamilyHandle)
     usePointers(begin, end) { start, limit ->
         wrapWithErrorThrower { rocksdb_clip_column_family(native, columnFamilyHandle.native, start, begin.size.asSizeT(), limit, end.size.asSizeT(), it) }
     }

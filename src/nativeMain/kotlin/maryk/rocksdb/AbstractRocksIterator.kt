@@ -27,6 +27,7 @@ protected constructor(
 )
     : RocksObject(), RocksIteratorInterface {
     private val readOptionsOwners = mutableSetOf<ReadOptions>()
+    internal open val database: RocksDB? get() = null
 
     internal fun dependOnReadOptions(options: ReadOptions) {
         if (options.registerBorrowedIterator(this)) readOptionsOwners += options
@@ -132,7 +133,7 @@ protected constructor(
 
     actual fun refresh(snapshot: Snapshot) {
         checkOwningHandle()
-        snapshot.checkOwningHandle()
+        snapshot.checkOpenForDatabase(database)
         wrapWithErrorThrower { error ->
             rocksdb_iter_refresh_snapshot(native, snapshot.native, error)
         }

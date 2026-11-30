@@ -44,6 +44,14 @@ internal constructor(
         return this
     }
 
+    internal fun checkOpenForDatabase(db: RocksDB?) {
+        checkOwningHandle()
+        val owner = dbOwner
+        require(db == null || owner == null || db.databaseIdentity === owner.databaseIdentity) {
+            "Column family belongs to a different database."
+        }
+    }
+
     internal fun invalidateFromOwner() {
         close()
     }

@@ -99,6 +99,18 @@ class TransactionWriteIsolationTest {
     }
 
     @Test
+    fun getSnapshotReturnsNullWhenInPlaceUpdatesDisableSnapshots() {
+        val path = createTestDBFolder("in-place-snapshot")
+        Options().setCreateIfMissing(true)
+            .setAllowConcurrentMemtableWrite(false)
+            .setInplaceUpdateSupport(true).use { options ->
+                openRocksDB(options, path).use { db ->
+                    assertNull(db.getSnapshot())
+                }
+            }
+    }
+
+    @Test
     fun failedTransactionOperationsPreserveBufferPositionsForRetry() = withDatabase { db, cf ->
         val transactionDb = db as TransactionDB
         val key = "key".encodeToByteArray()

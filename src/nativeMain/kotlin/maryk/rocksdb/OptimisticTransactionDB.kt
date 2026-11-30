@@ -21,24 +21,15 @@ internal constructor(
     private val borrowedTransactions = mutableSetOf<Transaction>()
     private val borrowedBaseDbs = mutableSetOf<BorrowedOptimisticBaseDB>()
 
-    override fun close() {
-        withLifecycleLock {
-            if (tryClose()) {
-                invalidateBorrowedTransactions()
-                invalidateBorrowedBaseDbs()
-                invalidateBorrowedIterators()
-                invalidateBorrowedTransactionLogIterators()
-                releaseBorrowedSnapshotsLocked()
-                invalidateColumnFamilyHandles()
-                defaultTransactionOptions.close()
-                closeDefaultReferences()
-                rocksdb.rocksdb_close(native)
-                rocksdb.rocksdb_optimistictransactiondb_close(tnative)
-                closeOwnedComparators()
-                clearRetainedReferences()
-                super.close()
-            }
-        }
+    override fun closeBorrowedDatabasesAndTransactions() {
+        invalidateBorrowedTransactions()
+        invalidateBorrowedBaseDbs()
+    }
+
+    override fun closeNativeDatabase() {
+        defaultTransactionOptions.close()
+        rocksdb.rocksdb_close(native)
+        rocksdb.rocksdb_optimistictransactiondb_close(tnative)
     }
 
     override fun registerBorrowedTransaction(transaction: Transaction) {
@@ -139,38 +130,22 @@ internal constructor(
 
 internal class BorrowedOptimisticBaseDB(
     native: CPointer<cnames.structs.rocksdb_t>,
-    private var owner: OptimisticTransactionDB?,
-) : RocksDB(native) {
-    override fun close() {
-        val dbOwner = owner
-        if (dbOwner != null) {
-            dbOwner.withLifecycleLock {
-                owner = null
-                dbOwner.unregisterBorrowedBaseDb(this)
-                closeBorrowedBaseDb()
-            }
-        } else {
-            closeBorrowedBaseDb()
-        }
+    owner: OptimisticTransactionDB,
+) : RocksDB(native, databaseIdentity = owner.databaseIdentity, closesDatabase = false) {
+    private var owner: OptimisticTransactionDB? = owner
+
+    override fun close() = withLifecycleLock {
+        owner?.unregisterBorrowedBaseDb(this)
+        owner = null
+        super.close()
     }
 
     internal fun invalidateFromOwner() {
         owner = null
-        closeBorrowedBaseDb()
+        super.close()
     }
 
-    private fun closeBorrowedBaseDb() {
-        withLifecycleLock {
-            if (tryClose()) {
-                invalidateBorrowedIterators()
-                invalidateBorrowedTransactionLogIterators()
-                releaseBorrowedSnapshotsLocked()
-                invalidateColumnFamilyHandles()
-                closeDefaultReferences()
-                rocksdb.rocksdb_optimistictransactiondb_close_base_db(native)
-                closeOwnedComparators()
-                clearRetainedReferences()
-            }
-        }
+    override fun closeNativeDatabase() {
+        rocksdb.rocksdb_optimistictransactiondb_close_base_db(native)
     }
 }

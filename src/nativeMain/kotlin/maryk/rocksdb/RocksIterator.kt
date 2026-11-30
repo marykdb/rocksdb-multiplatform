@@ -25,6 +25,8 @@ actual class RocksIterator internal constructor(
     inheritedWriteBatchWithIndexOwners: Set<WriteBatchWithIndex> = emptySet(),
     readOptionsDependencies: Set<ReadOptions> = emptySet(),
 ) : AbstractRocksIterator<RocksDB>(native) {
+    internal override val database: RocksDB? get() = dbOwner ?: transactionOwner?.database
+
     private val writeBatchWithIndexOwners = inheritedWriteBatchWithIndexOwners.toMutableSet().apply {
         writeBatchWithIndexOwner?.let(::add)
     }

@@ -21,7 +21,7 @@ internal fun RocksDB.applyMutableDBOptions(options: MutableDBOptions) = withLife
 
 internal fun RocksDB.applyMutableColumnFamilyOptions(columnFamily: ColumnFamilyHandle?, options: MutableColumnFamilyOptions) = withLifecycleLock {
     checkOwningHandle()
-    columnFamily?.checkOwningHandle()
+    columnFamily?.let(::checkOpenColumnFamily)
     withLiveOptionMap(options.valuesForApply()) { keys, values, count ->
         wrapWithErrorThrower { error ->
             if (columnFamily == null) rocksdb_set_options(native, count, keys, values, error)

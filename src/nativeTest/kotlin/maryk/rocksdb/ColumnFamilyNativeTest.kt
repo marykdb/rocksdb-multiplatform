@@ -2,9 +2,70 @@ package maryk.rocksdb
 
 import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class ColumnFamilyNativeTest {
+    @Test
+    fun databaseOperationsRejectForeignColumnFamilyHandles() {
+        val key = byteArrayOf(1)
+        Options().setCreateIfMissing(true).use { options ->
+            openRocksDB(options, createTestDBFolder("column-family-owner")).use { owner ->
+                owner.getDefaultColumnFamily().use { foreign ->
+                    openOptimisticTransactionDB(options, createTestDBFolder("column-family-other")).use { db ->
+                        db.put(key, byteArrayOf(2))
+                        assertFailsWith<IllegalArgumentException> { db.put(foreign, key, byteArrayOf(9)) }
+                        assertFailsWith<IllegalArgumentException> { db.keyExists(foreign, key) }
+                        ReadOptions().use { reads ->
+                            WriteOptions().use { writes ->
+                                db.beginTransaction(writes).use { tx ->
+                                    assertFailsWith<IllegalArgumentException> { tx.get(reads, foreign, key) }
+                                }
+                            }
+                            WriteBatchWithIndex().use { batch ->
+                                assertFailsWith<IllegalArgumentException> {
+                                    batch.getFromBatchAndDB(db, foreign, reads, key)
+                                }
+                                db.newIterator(reads).use { base ->
+                                    assertFailsWith<IllegalArgumentException> {
+                                        batch.newIteratorWithBase(foreign, base).close()
+                                    }
+                                    base.seekToFirst()
+                                    assertTrue(base.isValid())
+                                }
+                            }
+                        }
+                        assertContentEquals(byteArrayOf(2), db.get(key))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun optimisticDatabaseAndBorrowedBaseCanShareHandlesAndSnapshots() {
+        val key = byteArrayOf(1)
+        val value = byteArrayOf(2)
+        Options().setCreateIfMissing(true).use { options ->
+            openOptimisticTransactionDB(options, createTestDBFolder("column-family-base-view")).use { db ->
+                db.getBaseDB().use { base ->
+                    base.put(key, value)
+                    db.getDefaultColumnFamily().use { family ->
+                        requireNotNull(db.getSnapshot()).use { snapshot ->
+                            ReadOptions().setSnapshot(snapshot).use { reads ->
+                                assertContentEquals(value, base.get(family, reads, key))
+                            }
+                        }
+                    }
+                    base.getDefaultColumnFamily().use { family ->
+                        assertContentEquals(value, db.get(family, key))
+                    }
+                }
+            }
+        }
+    }
+
     @Test
     fun listColumnFamiliesPreservesEmbeddedNulNames() {
         val dbPath = createTestDBFolder("ColumnFamilyNativeTest_binary_names")

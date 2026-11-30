@@ -19,6 +19,14 @@ actual class Snapshot internal constructor(
         return rocksdb.rocksdb_snapshot_get_sequence_number(native).toCheckedLong("snapshot sequence number")
     }
 
+    internal fun checkOpenForDatabase(db: RocksDB?) {
+        checkOwningHandle()
+        val snapshotDatabase = owner ?: transactionOwner?.database
+        require(db == null || snapshotDatabase == null || db.databaseIdentity === snapshotDatabase.databaseIdentity) {
+            "Snapshot belongs to a different database."
+        }
+    }
+
     override fun close() {
         val dbOwner = owner
         when {

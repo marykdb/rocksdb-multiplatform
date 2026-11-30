@@ -195,6 +195,7 @@ actual class Transaction(
     private val freeBorrowedWrapper: Boolean = false,
 ): RocksObject() {
     private var owner: TransactionOwner? = null
+    internal val database: RocksDB? get() = owner as? RocksDB
     private val defaultReadOptions = ReadOptions()
     private var lifetime = TransactionLifetime().also { it.wrappers += this }
     private val pendingSnapshotNotifier get() = lifetime.pendingSnapshotNotifier
@@ -234,11 +235,11 @@ actual class Transaction(
 
     private fun checkOpenForRead(readOptions: ReadOptions = defaultReadOptions) {
         checkOwningHandle()
-        readOptions.checkOpenForRead()
+        readOptions.checkOpenForRead(database)
     }
 
     private fun checkOpenColumnFamily(columnFamilyHandle: ColumnFamilyHandle) {
-        columnFamilyHandle.checkOwningHandle()
+        columnFamilyHandle.checkOpenForDatabase(database)
     }
 
     override fun close() {

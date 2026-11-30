@@ -215,7 +215,7 @@ actual class WriteBatchWithIndex(
     actual fun newIteratorWithBase(columnFamilyHandle: ColumnFamilyHandle, baseIterator: RocksIterator): RocksIterator {
         return baseIterator.withDatabaseLifecycleLock {
             checkOpenHandle()
-            columnFamilyHandle.checkOwningHandle()
+            columnFamilyHandle.checkOpenForDatabase(baseIterator.database)
             check(baseIterator.isOwningHandle()) { "Base iterator is already closed or transferred." }
             val baseOwners = baseIterator.transferWrapperOwnershipToNativeAndDetachOwners()
             val iterator = rocksdb.rocksdb_writebatch_wi_create_iterator_with_base_cf(
@@ -244,8 +244,8 @@ actual class WriteBatchWithIndex(
         if (readOptions == null) return newIteratorWithBase(columnFamilyHandle, baseIterator)
         return baseIterator.withDatabaseLifecycleLock {
             checkOpenHandle()
-            columnFamilyHandle.checkOwningHandle()
-            readOptions.checkOpenForRead()
+            columnFamilyHandle.checkOpenForDatabase(baseIterator.database)
+            readOptions.checkOpenForRead(baseIterator.database)
             check(baseIterator.isOwningHandle()) { "Base iterator is already closed or transferred." }
             val baseOwners = baseIterator.transferWrapperOwnershipToNativeAndDetachOwners()
             val iterator = rocksdb.rocksdb_writebatch_wi_create_iterator_with_base_cf_readopts(
@@ -290,7 +290,7 @@ actual class WriteBatchWithIndex(
         if (readOptions == null) return newIteratorWithBase(baseIterator)
         return baseIterator.withDatabaseLifecycleLock {
             checkOpenHandle()
-            readOptions.checkOpenForRead()
+            readOptions.checkOpenForRead(baseIterator.database)
             check(baseIterator.isOwningHandle()) { "Base iterator is already closed or transferred." }
             val baseOwners = baseIterator.transferWrapperOwnershipToNativeAndDetachOwners()
             val iterator = rocksdb.rocksdb_writebatch_wi_create_iterator_with_base_readopts(
@@ -378,9 +378,8 @@ actual class WriteBatchWithIndex(
         key: ByteArray
     ): ByteArray? {
         checkOpenHandle()
-        db.checkOwningHandle()
-        columnFamilyHandle.checkOwningHandle()
-        options.checkOpenForRead()
+        db.checkOpenForRead(options)
+        db.checkOpenColumnFamily(columnFamilyHandle)
         return memScoped {
             var result: ByteArray? = null
             wrapWithErrorThrower { error ->
@@ -411,8 +410,7 @@ actual class WriteBatchWithIndex(
 
     actual fun getFromBatchAndDB(db: RocksDB, options: ReadOptions, key: ByteArray): ByteArray? {
         checkOpenHandle()
-        db.checkOwningHandle()
-        options.checkOpenForRead()
+        db.checkOpenForRead(options)
         return memScoped {
             var result: ByteArray? = null
             wrapWithErrorThrower { error ->

@@ -108,23 +108,14 @@ internal constructor(
         options: WriteOptions, updates: WriteBatch, error: CValuesRef<CPointerVar<ByteVar>>
     ) = rocksdb.rocksdb_transactiondb_write(tnative, options.native, updates.native, error)
 
-    override fun close() {
-        withLifecycleLock {
-            if (tryClose()) {
-                invalidateBorrowedTransactions()
-                invalidateBorrowedIterators()
-                invalidateBorrowedTransactionLogIterators()
-                releaseBorrowedSnapshotsLocked()
-                invalidateColumnFamilyHandles()
-                defaultTransactionOptions.close()
-                closeDefaultReferences()
-                rocksdb.rocksdb_close(native)
-                rocksdb.rocksdb_transactiondb_close(tnative)
-                closeOwnedComparators()
-                clearRetainedReferences()
-                super.close()
-            }
-        }
+    override fun closeBorrowedDatabasesAndTransactions() {
+        invalidateBorrowedTransactions()
+    }
+
+    override fun closeNativeDatabase() {
+        defaultTransactionOptions.close()
+        rocksdb.rocksdb_close(native)
+        rocksdb.rocksdb_transactiondb_close(tnative)
     }
 
     override fun registerBorrowedTransaction(transaction: Transaction) {

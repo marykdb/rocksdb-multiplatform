@@ -6,6 +6,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
 class SnapshotNativeTest {
@@ -44,6 +45,65 @@ class SnapshotNativeTest {
                 snapshot.getSequenceNumber()
             }
             snapshot.close()
+        }
+    }
+
+    @Test
+    fun anotherDatabaseCannotReleaseSnapshot() {
+        Options().setCreateIfMissing(true).use { options ->
+            openRocksDB(options, createTestDBFolder("snapshot-owner")).use { owner ->
+                openRocksDB(options, createTestDBFolder("snapshot-other")).use { other ->
+                    requireNotNull(owner.getSnapshot()).use { snapshot ->
+                        val sequence = snapshot.getSequenceNumber()
+                        assertFailsWith<IllegalArgumentException> { other.releaseSnapshot(snapshot) }
+                        assertEquals(sequence, snapshot.getSequenceNumber())
+                        owner.releaseSnapshot(snapshot)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun anotherDatabaseCannotReadWithForeignSnapshot() {
+        val key = "key".encodeToByteArray()
+        Options().setCreateIfMissing(true).use { options ->
+            openRocksDB(options, createTestDBFolder("snapshot-origin")).use { owner ->
+                openRocksDB(options, createTestDBFolder("snapshot-read")).use { other ->
+                    other.put(key, byteArrayOf(1))
+                    requireNotNull(owner.getSnapshot()).use { snapshot ->
+                        ReadOptions().setSnapshot(snapshot).use { reads ->
+                            assertFailsWith<IllegalArgumentException> { other.get(reads, key) }
+                            assertFailsWith<IllegalArgumentException> { other.newIterator(reads).close() }
+                            WriteBatchWithIndex().use { batch ->
+                                assertFailsWith<IllegalArgumentException> { batch.getFromBatchAndDB(other, reads, key) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun iteratorCannotRefreshWithForeignSnapshot() {
+        val key = "key".encodeToByteArray()
+        Options().setCreateIfMissing(true).use { options ->
+            openRocksDB(options, createTestDBFolder("refresh-snapshot-origin")).use { owner ->
+                openRocksDB(options, createTestDBFolder("refresh-snapshot-other")).use { other ->
+                    other.put(key, byteArrayOf(1))
+                    requireNotNull(owner.getSnapshot()).use { foreignSnapshot ->
+                        other.newIterator().use { iterator ->
+                            assertFailsWith<IllegalArgumentException> { iterator.refresh(foreignSnapshot) }
+                            requireNotNull(other.getSnapshot()).use { snapshot ->
+                                iterator.refresh(snapshot)
+                                iterator.seek(key)
+                                assertEquals(true, iterator.isValid())
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 

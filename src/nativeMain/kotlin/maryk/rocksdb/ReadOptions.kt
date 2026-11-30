@@ -264,9 +264,9 @@ actual class ReadOptions private constructor(val native: CPointer<rocksdb_readop
 
     actual fun snapshot(): Snapshot? = snapshot
 
-    internal fun checkOpenForRead() {
+    internal fun checkOpenForRead(db: RocksDB? = null) {
         checkOwningHandle()
-        snapshot?.checkOwningHandle()
+        snapshot?.checkOpenForDatabase(db)
     }
 
     actual fun setSnapshot(snapshot: Snapshot?): ReadOptions {

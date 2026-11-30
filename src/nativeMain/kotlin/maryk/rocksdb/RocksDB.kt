@@ -267,11 +267,18 @@ internal inline fun createColumnFamilyHandle(
     }
 }
 
+internal class NativeDatabaseIdentity {
+    val lifecycleGuard = NativeLifecycleGuard()
+    var fileTraceSession: TraceSession? = null
+}
+
 actual open class RocksDB
 internal constructor(
     internal val native: CPointer<rocksdb_t>,
     ownedComparators: List<AbstractComparator> = emptyList(),
     retainedReferences: List<Any> = emptyList(),
+    internal val databaseIdentity: NativeDatabaseIdentity = NativeDatabaseIdentity(),
+    private val closesDatabase: Boolean = true,
 )
     : RocksObject() {
     private val defaultReadOptions = ReadOptions()
@@ -281,7 +288,6 @@ internal constructor(
     private val borrowedIterators = mutableSetOf<RocksIterator>()
     private val borrowedTransactionLogIterators = mutableSetOf<TransactionLogIterator>()
     private val borrowedSnapshots = mutableSetOf<Snapshot>()
-    private val lifecycleGuard = NativeLifecycleGuard()
     private val columnFamilyHandles = mutableSetOf<ColumnFamilyHandle>()
     actual fun setDBOptions(options: MutableDBOptions) = applyMutableDBOptions(options)
 
@@ -309,7 +315,7 @@ internal constructor(
         key: ByteArray, offset: Int, len: Int,
     ): Boolean = withLifecycleLock {
         checkOpenForRead(readOptions)
-        columnFamilyHandle?.checkOwningHandle()
+        columnFamilyHandle?.let(::checkOpenColumnFamily)
         memScoped {
             // Read into a native pinnable slice to avoid copying a potentially large value to Kotlin.
             val bytes = byteArrayToCPointer(key, offset, len)
@@ -357,11 +363,9 @@ internal constructor(
         rocksdb.rocksdb_resume_all_compactions(native)
     }
 
-    internal var fileTraceSession: TraceSession? = null
-
-    private fun checkOpenForRead(readOptions: ReadOptions = defaultReadOptions) {
+    internal fun checkOpenForRead(readOptions: ReadOptions = defaultReadOptions) {
         checkOwningHandle()
-        readOptions.checkOpenForRead()
+        readOptions.checkOpenForRead(this)
     }
 
     private fun checkOpenForWrite(writeOptions: WriteOptions = defaultWriteOptions) {
@@ -369,8 +373,8 @@ internal constructor(
         writeOptions.checkOwningHandle()
     }
 
-    private fun checkOpenColumnFamily(columnFamilyHandle: ColumnFamilyHandle) {
-        columnFamilyHandle.checkOwningHandle()
+    internal fun checkOpenColumnFamily(columnFamilyHandle: ColumnFamilyHandle) {
+        columnFamilyHandle.checkOpenForDatabase(this)
     }
 
     actual fun getName(): String {
@@ -385,28 +389,37 @@ internal constructor(
 
     actual override fun close() {
         withLifecycleLock {
+            if (!isOwningHandle()) return@withLifecycleLock
             var traceFailure: Throwable? = null
             try {
-                fileTraceSession?.closeFromOwner()
+                databaseIdentity.fileTraceSession
+                    ?.takeIf { closesDatabase || it.db === this }
+                    ?.closeFromOwner()
             } catch (error: Throwable) {
                 traceFailure = error
             }
             if (tryClose()) {
+                closeBorrowedDatabasesAndTransactions()
                 invalidateBorrowedIterators()
                 invalidateBorrowedTransactionLogIterators()
                 releaseBorrowedSnapshotsLocked()
                 invalidateColumnFamilyHandles()
                 closeDefaultReferences()
-                rocksdb_close(native)
+                closeNativeDatabase()
                 closeOwnedComparators()
                 clearRetainedReferences()
-                super.close()
             }
             traceFailure?.let { throw it }
         }
     }
 
-    internal fun <T> withLifecycleLock(block: () -> T): T = lifecycleGuard.withLock(block)
+    protected open fun closeBorrowedDatabasesAndTransactions() = Unit
+
+    protected open fun closeNativeDatabase() {
+        rocksdb_close(native)
+    }
+
+    internal fun <T> withLifecycleLock(block: () -> T): T = databaseIdentity.lifecycleGuard.withLock(block)
 
     internal fun unregisterBorrowedIterator(iterator: RocksIterator) {
         withLifecycleLock { borrowedIterators.remove(iterator) }
@@ -1681,12 +1694,7 @@ internal constructor(
     actual fun getSnapshot(): Snapshot? {
         return withLifecycleLock {
             checkOwningHandle()
-            Snapshot(
-                requireNotNull(rocksdb.rocksdb_create_snapshot(native)) {
-                    "RocksDB returned null snapshot"
-                },
-                this,
-            )
+            rocksdb.rocksdb_create_snapshot(native)?.let { Snapshot(it, this) }
         }
     }
 
@@ -1696,7 +1704,8 @@ internal constructor(
 
     internal fun releaseBorrowedSnapshot(snapshot: Snapshot) {
         withLifecycleLock {
-            borrowedSnapshots.remove(snapshot)
+            if (!snapshot.isOwningHandle()) return@withLifecycleLock
+            require(borrowedSnapshots.remove(snapshot)) { "Snapshot belongs to a different owner." }
             snapshot.releaseFromOwner(this)
         }
     }
