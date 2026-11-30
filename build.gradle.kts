@@ -37,7 +37,6 @@ import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 import org.jetbrains.kotlin.gradle.plugin.mpp.NativeBinary
 import org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable
 import org.jetbrains.kotlin.gradle.targets.jvm.KotlinJvmTarget
-import org.jetbrains.kotlin.konan.target.Family
 
 plugins {
     id("org.jetbrains.kotlin.multiplatform") version "2.4.21"
@@ -360,12 +359,6 @@ fun KotlinNativeTarget.configureRocksdbPrebuilt(version: String, baseUrl: String
 
     binaries.withType<TestExecutable>().configureEach {
         linkerOpts("-L${libDir.absolutePath}")
-    }
-
-    if (konanTarget.family == Family.MINGW) {
-        binaries.configureEach {
-            linkerOpts("-lrpcrt4")
-        }
     }
 
     binaries.withType<NativeBinary>().configureEach {
