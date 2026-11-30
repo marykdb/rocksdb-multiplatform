@@ -34,6 +34,48 @@ class ByteBufferTest {
     }
 
     @Test
+    fun wrappedBufferSharesBytesWithItsArray() {
+        val bytes = byteArrayOf(1, 2)
+        wrapByteBuffer(bytes) { buffer ->
+            buffer.put(0, 3)
+            assertEquals(3.toByte(), bytes[0])
+            bytes[1] = 4
+            assertEquals(4.toByte(), buffer[1])
+        }
+    }
+
+    @Test
+    fun bulkCopiesHandleOverlapWithWrappedArray() {
+        val source = byteArrayOf(1, 2, 3, 4)
+        wrapByteBuffer(source) { buffer ->
+            buffer.put(source, 1, 3)
+            assertContentEquals(byteArrayOf(2, 3, 4, 4), source)
+        }
+        val destination = byteArrayOf(1, 2, 3, 4)
+        wrapByteBuffer(destination) { buffer ->
+            buffer[destination, 1, 3]
+            assertContentEquals(byteArrayOf(1, 1, 2, 3), destination)
+        }
+    }
+
+    @Test
+    fun duplicateSharesStorageAndKeepsIndependentPositionAndLimit() {
+        wrapByteBuffer(byteArrayOf(1, 2, 3, 4)) { buffer ->
+            buffer.limit(3)
+            buffer[ByteArray(1)]
+            duplicateByteBuffer(buffer) { duplicate ->
+                assertEquals(1, duplicate.position())
+                assertEquals(2, duplicate.remaining())
+                duplicate.put(byteArrayOf(9))
+                assertEquals(2, duplicate.position())
+                assertEquals(1, buffer.position())
+                assertEquals(9.toByte(), buffer[1])
+                assertFailsWith<IndexOutOfBoundsException> { duplicate[3] }
+            }
+        }
+    }
+
+    @Test
     fun duplicateEmptyByteBufferInvokesCallback() {
         var called = false
 

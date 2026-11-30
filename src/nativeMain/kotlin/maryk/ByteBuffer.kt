@@ -14,7 +14,7 @@ import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.set
 import kotlinx.cinterop.usePinned
 import maryk.asSizeT
-import platform.posix.memcpy
+import platform.posix.memmove
 
 private val MAX_BYTE = 0b1111_1111.toUByte()
 
@@ -35,6 +35,9 @@ actual abstract class ByteBuffer(
         return nativePointer.readBytes(capacity)
     }
 
+    internal fun copyRemainingBytes(): ByteArray =
+        nativePointer.offsetBy(position).readBytes(remaining())
+
     actual fun put(src: ByteArray): ByteBuffer {
         return put(src, 0, src.size)
     }
@@ -48,7 +51,7 @@ actual abstract class ByteBuffer(
         }
         if (length > 0) {
             src.usePinned { pinned ->
-                memcpy(nativePointer.offsetBy(position), pinned.addressOf(offset), length.asSizeT())
+                memmove(nativePointer.offsetBy(position), pinned.addressOf(offset), length.asSizeT())
             }
             position += length
         }
@@ -68,7 +71,7 @@ actual abstract class ByteBuffer(
         }
         if (length > 0) {
             dst.usePinned { pinned ->
-                memcpy(pinned.addressOf(offset), nativePointer.offsetBy(position), length.asSizeT())
+                memmove(pinned.addressOf(offset), nativePointer.offsetBy(position), length.asSizeT())
             }
             position += length
         }
@@ -142,22 +145,14 @@ class HeapByteBuffer internal constructor(
 }
 
 actual fun duplicateByteBuffer(byteBuffer: ByteBuffer, memSafeByteBuffer: (buffer: ByteBuffer) -> Unit) {
-    memScoped {
-        val pointer = if (byteBuffer.capacity == 0) {
-            allocArray<ByteVar>(1)
-        } else {
-            val pointer = allocArray<ByteVar>(byteBuffer.capacity)
-            memcpy(pointer, byteBuffer.nativePointer, byteBuffer.capacity.asSizeT())
-            pointer
-        }
-
-        val duplicate = if (byteBuffer is DirectByteBuffer) {
-            DirectByteBuffer(pointer, byteBuffer.capacity)
-        } else {
-            HeapByteBuffer(pointer, byteBuffer.capacity)
-        }
-        memSafeByteBuffer(duplicate)
+    val duplicate = if (byteBuffer is DirectByteBuffer) {
+        DirectByteBuffer(byteBuffer.nativePointer, byteBuffer.capacity)
+    } else {
+        HeapByteBuffer(byteBuffer.nativePointer, byteBuffer.capacity)
     }
+    duplicate.limit = byteBuffer.limit
+    duplicate.position = byteBuffer.position
+    memSafeByteBuffer(duplicate)
 }
 
 actual fun allocateByteBuffer(capacity: Int, memSafeByteBuffer: (buffer: ByteBuffer) -> Unit) {
@@ -177,17 +172,12 @@ actual fun allocateDirectByteBuffer(capacity: Int, memSafeByteBuffer: (buffer: B
 }
 
 actual fun wrapByteBuffer(bytes: ByteArray, memSafeByteBuffer: (buffer: ByteBuffer) -> Unit) {
-    memScoped {
-        val pointer = if (bytes.isEmpty()) {
-            allocArray<ByteVar>(1)
-        } else {
-            val pointer = allocArray<ByteVar>(bytes.size)
-            bytes.usePinned { pinned ->
-                memcpy(pointer, pinned.addressOf(0), bytes.size.asSizeT())
-            }
-            pointer
+    if (bytes.isEmpty()) {
+        allocateByteBuffer(0, memSafeByteBuffer)
+    } else {
+        bytes.usePinned { pinned ->
+            memSafeByteBuffer(HeapByteBuffer(pinned.addressOf(0), bytes.size))
         }
-        memSafeByteBuffer(HeapByteBuffer(pointer, bytes.size))
     }
 }
 

@@ -99,6 +99,47 @@ class TransactionWriteIsolationTest {
     }
 
     @Test
+    fun failedTransactionOperationsPreserveBufferPositionsForRetry() = withDatabase { db, cf ->
+        val transactionDb = db as TransactionDB
+        val key = "key".encodeToByteArray()
+        val value = "value".encodeToByteArray()
+        db.put(cf, key, value)
+        WriteOptions().use { writes ->
+            ReadOptions().use { reads ->
+                TransactionOptions().setLockTimeout(0).use { options ->
+                    transactionDb.beginTransaction(writes).use { blocker ->
+                        blocker.getForUpdate(reads, cf, key, true)
+                        transactionDb.beginTransaction(writes, options).use { transaction ->
+                            wrapByteBuffer(byteArrayOf(0) + key) { keyBuffer ->
+                                keyBuffer[ByteArray(1)]
+                                wrapByteBuffer(ByteArray(value.size)) { valueBuffer ->
+                                    val conflict = assertFailsWith<RocksDBException> {
+                                        transaction.getForUpdate(reads, cf, keyBuffer, valueBuffer, true)
+                                    }
+                                    assertEquals(StatusCode.TimedOut, conflict.getStatus()?.getCode())
+                                    assertEquals(1, keyBuffer.position())
+                                    assertEquals(0, valueBuffer.position())
+                                    valueBuffer.put(0, 7)
+                                    assertFailsWith<RocksDBException> {
+                                        transaction.put(cf, keyBuffer, valueBuffer)
+                                    }
+                                    assertEquals(1, keyBuffer.position())
+                                    assertEquals(0, valueBuffer.position())
+                                    blocker.rollback()
+                                    val status = transaction.getForUpdate(reads, cf, keyBuffer, valueBuffer, true)
+                                    assertEquals(StatusCode.Ok, status.getStatus().getCode())
+                                    assertContentEquals(value, valueBuffer.array())
+                                    assertEquals(0, keyBuffer.remaining())
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun pessimisticRangeDeleteOverloadsAreRejected() = assertRangeDeletesRejected(false)
 
     @Test

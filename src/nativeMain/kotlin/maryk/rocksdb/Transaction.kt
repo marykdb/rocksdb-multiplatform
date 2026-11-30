@@ -106,6 +106,28 @@ private fun copyResultToBuffer(result: ByteArray, value: ByteBuffer): GetStatus 
     return GetStatus(Status(StatusCode.Ok, StatusSubCode.None, null), result.size)
 }
 
+private inline fun readIntoBuffer(
+    key: ByteBuffer,
+    value: ByteBuffer,
+    notFoundMessage: String? = null,
+    read: (ByteArray) -> ByteArray?,
+): GetStatus {
+    val result = read(key.copyRemainingBytes())
+    key.position = key.limit
+    return result?.let { copyResultToBuffer(it, value) }
+        ?: GetStatus(Status(StatusCode.NotFound, StatusSubCode.None, notFoundMessage), 0)
+}
+
+private inline fun writeFromBuffers(
+    key: ByteBuffer,
+    value: ByteBuffer,
+    write: (ByteArray, ByteArray) -> Unit,
+) {
+    write(key.copyRemainingBytes(), value.copyRemainingBytes())
+    key.position = key.limit
+    value.position = value.limit
+}
+
 private fun concatParts(parts: Array<ByteArray>, label: String): ByteArray {
     require(parts.isNotEmpty()) { "$label parts must not be empty" }
     var totalSize = 0
@@ -508,28 +530,10 @@ actual class Transaction(
         columnFamilyHandle: ColumnFamilyHandle,
         key: ByteBuffer,
         value: ByteBuffer
-    ): GetStatus {
-        // Extract key into a temporary array.
-        val keyArray = ByteArray(key.remaining())
-        key[keyArray]
-        val result = get(opt, columnFamilyHandle, keyArray)
-        return if (result == null) {
-            GetStatus(Status(StatusCode.NotFound, StatusSubCode.None, null), 0)
-        } else {
-            copyResultToBuffer(result, value)
-        }
-    }
+    ): GetStatus = readIntoBuffer(key, value) { get(opt, columnFamilyHandle, it) }
 
-    actual fun get(opt: ReadOptions, key: ByteBuffer, value: ByteBuffer): GetStatus {
-        val keyArray = ByteArray(key.remaining())
-        key[keyArray]
-        val result = get(opt, keyArray)
-        return if (result == null) {
-            GetStatus(Status(StatusCode.NotFound, StatusSubCode.None, "NotFound"), 0)
-        } else {
-            copyResultToBuffer(result, value)
-        }
-    }
+    actual fun get(opt: ReadOptions, key: ByteBuffer, value: ByteBuffer): GetStatus =
+        readIntoBuffer(key, value, notFoundMessage = "NotFound") { get(opt, it) }
 
     actual fun multiGetAsList(
         readOptions: ReadOptions,
@@ -731,15 +735,8 @@ actual class Transaction(
         value: ByteBuffer,
         exclusive: Boolean,
         doValidate: Boolean
-    ): GetStatus {
-        val keyArray = ByteArray(key.remaining())
-        key[keyArray]
-        val result = getForUpdate(readOptions, columnFamilyHandle, keyArray, exclusive, doValidate)
-        return if (result == null)
-            GetStatus(Status(StatusCode.NotFound, StatusSubCode.None, null), 0)
-        else {
-            copyResultToBuffer(result, value)
-        }
+    ): GetStatus = readIntoBuffer(key, value) {
+        getForUpdate(readOptions, columnFamilyHandle, it, exclusive, doValidate)
     }
 
     actual fun getForUpdate(
@@ -747,15 +744,8 @@ actual class Transaction(
         key: ByteBuffer,
         value: ByteBuffer,
         exclusive: Boolean
-    ): GetStatus {
-        val keyArray = ByteArray(key.remaining())
-        key[keyArray]
-        val result = getForUpdate(readOptions, keyArray, exclusive)
-        return if (result == null)
-            GetStatus(Status(StatusCode.NotFound, StatusSubCode.None, null), 0)
-        else {
-            copyResultToBuffer(result, value)
-        }
+    ): GetStatus = readIntoBuffer(key, value) {
+        getForUpdate(readOptions, it, exclusive)
     }
 
     actual fun multiGetForUpdateAsList(
@@ -964,11 +954,7 @@ actual class Transaction(
         put(key, value)
     }
 
-    actual fun put(key: ByteBuffer, value: ByteBuffer) {
-        val keyArray = ByteArray(key.remaining())
-        key[keyArray]
-        val valueArray = ByteArray(value.remaining())
-        value[valueArray]
+    actual fun put(key: ByteBuffer, value: ByteBuffer) = writeFromBuffers(key, value) { keyArray, valueArray ->
         put(keyArray, valueArray)
     }
 
@@ -976,11 +962,7 @@ actual class Transaction(
         put(columnFamilyHandle, key, value, false)
     }
 
-    actual fun put(columnFamilyHandle: ColumnFamilyHandle, key: ByteBuffer, value: ByteBuffer, assumeTracked: Boolean) {
-        val keyArray = ByteArray(key.remaining())
-        key[keyArray]
-        val valueArray = ByteArray(value.remaining())
-        value[valueArray]
+    actual fun put(columnFamilyHandle: ColumnFamilyHandle, key: ByteBuffer, value: ByteBuffer, assumeTracked: Boolean) = writeFromBuffers(key, value) { keyArray, valueArray ->
         put(columnFamilyHandle, keyArray, valueArray, assumeTracked)
     }
 
@@ -1023,11 +1005,7 @@ actual class Transaction(
         }
     }
 
-    actual fun merge(key: ByteBuffer, value: ByteBuffer) {
-        val keyArray = ByteArray(key.remaining())
-        key[keyArray]
-        val valueArray = ByteArray(value.remaining())
-        value[valueArray]
+    actual fun merge(key: ByteBuffer, value: ByteBuffer) = writeFromBuffers(key, value) { keyArray, valueArray ->
         merge(keyArray, valueArray)
     }
 
@@ -1035,11 +1013,7 @@ actual class Transaction(
         merge(columnFamilyHandle, key, value, false)
     }
 
-    actual fun merge(columnFamilyHandle: ColumnFamilyHandle, key: ByteBuffer, value: ByteBuffer, assumeTracked: Boolean) {
-        val keyArray = ByteArray(key.remaining())
-        key[keyArray]
-        val valueArray = ByteArray(value.remaining())
-        value[valueArray]
+    actual fun merge(columnFamilyHandle: ColumnFamilyHandle, key: ByteBuffer, value: ByteBuffer, assumeTracked: Boolean) = writeFromBuffers(key, value) { keyArray, valueArray ->
         merge(columnFamilyHandle, keyArray, valueArray, assumeTracked)
     }
 
@@ -1235,19 +1209,11 @@ actual class Transaction(
         }
     }
 
-    actual fun mergeUntracked(columnFamilyHandle: ColumnFamilyHandle, key: ByteBuffer, value: ByteBuffer) {
-        val keyArray = ByteArray(key.remaining())
-        key[keyArray]
-        val valueArray = ByteArray(value.remaining())
-        value[valueArray]
+    actual fun mergeUntracked(columnFamilyHandle: ColumnFamilyHandle, key: ByteBuffer, value: ByteBuffer) = writeFromBuffers(key, value) { keyArray, valueArray ->
         mergeUntracked(columnFamilyHandle, keyArray, valueArray)
     }
 
-    actual fun mergeUntracked(key: ByteBuffer, value: ByteBuffer) {
-        val keyArray = ByteArray(key.remaining())
-        key[keyArray]
-        val valueArray = ByteArray(value.remaining())
-        value[valueArray]
+    actual fun mergeUntracked(key: ByteBuffer, value: ByteBuffer) = writeFromBuffers(key, value) { keyArray, valueArray ->
         mergeUntracked(keyArray, valueArray)
     }
 
