@@ -18,9 +18,11 @@ import org.gradle.api.GradleException
 import org.gradle.api.JavaVersion
 import org.gradle.api.Task
 import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.CacheableTask
 import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitivity
@@ -100,6 +102,12 @@ abstract class DownloadRocksdbTask : DefaultTask() {
     @get:Optional
     abstract val sha256: Property<String>
 
+    @get:Input
+    abstract val requiredLibraries: ListProperty<String>
+
+    @get:Internal
+    abstract val archiveDirectory: DirectoryProperty
+
     @get:OutputDirectory
     abstract val destinationDir: DirectoryProperty
 
@@ -112,28 +120,27 @@ abstract class DownloadRocksdbTask : DefaultTask() {
 
         val destination = destinationDir.get().asFile
         val shaValue = sha256.orNull?.takeIf { it.isNotBlank() }
+        val url = "${baseUrl.get().trimEnd('/')}/${version.get()}/$artifactName"
         val expectedMarker = buildString {
             append("version=${version.get()}")
             if (shaValue != null) {
                 append(" sha256=$shaValue")
+            } else {
+                append(" url=$url")
             }
         }
 
         val metadataFile = File(destination, ".rocksdb-prebuilt")
         val metadataMatches = metadataFile.isFile &&
             metadataFile.readText(Charsets.UTF_8).trim() == expectedMarker
-        val destinationComplete =
-            destination.resolve("lib").isDirectory && destination.resolve("include").isDirectory
-
-        if (metadataMatches && destinationComplete) {
+        if (metadataMatches && missingBundleFiles(destination).isEmpty()) {
             return
         }
 
-        val downloadDir = project.layout.buildDirectory.dir("rocksdb-downloads").get().asFile
+        val downloadDir = archiveDirectory.get().asFile
         downloadDir.mkdirs()
 
         val zipFile = File(downloadDir, artifactName)
-        val url = "${baseUrl.get().trimEnd('/')}/${version.get()}/$artifactName"
 
         if (!metadataMatches && shaValue == null && zipFile.exists()) {
             zipFile.delete()
@@ -145,7 +152,7 @@ abstract class DownloadRocksdbTask : DefaultTask() {
 
         if (shaValue != null) {
             if (!zipFile.hasExpectedSha(shaValue)) {
-                project.logger.warn("Checksum mismatch for RocksDB archive '$artifactName'. Re-downloading.")
+                logger.warn("Checksum mismatch for RocksDB archive '$artifactName'. Re-downloading.")
                 zipFile.delete()
                 downloadArchive(url, zipFile)
                 if (!zipFile.hasExpectedSha(shaValue)) {
@@ -155,26 +162,32 @@ abstract class DownloadRocksdbTask : DefaultTask() {
             }
         }
 
-        if (destination.exists()) {
-            destination.deleteRecursively()
-        }
-        destination.mkdirs()
-
-        val tempDir = Files.createTempDirectory("rocksdb-download").toFile()
+        val outputParent = destination.absoluteFile.parentFile.toPath()
+        Files.createDirectories(outputParent)
+        val tempDir = Files.createTempDirectory(outputParent, ".rocksdb-download-").toFile()
         try {
             unzip(zipFile, tempDir)
-            tempDir.listFiles()?.forEach { extracted ->
-                val targetFile = File(destination, extracted.name)
-                if (targetFile.exists()) {
-                    targetFile.deleteRecursively()
-                }
-                extracted.copyRecursively(targetFile, overwrite = true)
+            val missing = missingBundleFiles(tempDir)
+            if (missing.isNotEmpty()) {
+                throw GradleException("Incomplete RocksDB archive '$artifactName'. Missing or empty: ${missing.joinToString()}.")
             }
+            tempDir.resolve(metadataFile.name).writeText(expectedMarker, Charsets.UTF_8)
+            if (!destination.deleteRecursively()) {
+                throw GradleException("Unable to replace the RocksDB bundle at '$destination'.")
+            }
+            Files.move(tempDir.toPath(), destination.toPath())
         } finally {
             tempDir.deleteRecursively()
         }
+    }
 
-        metadataFile.writeText(expectedMarker, Charsets.UTF_8)
+    private fun missingBundleFiles(directory: File): List<String> {
+        fun hasContent(path: String): Boolean =
+            directory.resolve(path).let { it.isFile && it.length() > 0 }
+
+        val missing = requiredLibraries.get().map { "lib/$it" }.filterNot(::hasContent)
+        val hasHeader = listOf("include/c.h", "include/rocksdb/c.h", "include/rocksdb/rocksdb/c.h").any(::hasContent)
+        return if (hasHeader) missing else missing + "c.h"
     }
 
     private fun downloadArchive(url: String, targetFile: File) {
@@ -218,7 +231,7 @@ abstract class DownloadRocksdbTask : DefaultTask() {
                 if (attempt == 2) {
                     throw GradleException("Unable to download RocksDB archive from $url", ex)
                 }
-                project.logger.warn("Attempt ${attempt + 1} to download RocksDB archive failed: ${ex.message}")
+                logger.warn("Attempt ${attempt + 1} to download RocksDB archive failed: ${ex.message}")
                 try {
                     Thread.sleep(2_000)
                 } catch (_: InterruptedException) {
@@ -300,6 +313,11 @@ fun KotlinNativeTarget.configureRocksdbPrebuilt(version: String, baseUrl: String
     val includeNestedRocksdbDir = includeRocksdbDir.resolve("rocksdb")
     val libDir = prebuiltDir.resolve("lib")
     val sha = rocksdbShaFor(targetName)
+    val interopDefinition = project.layout.projectDirectory.file("src/nativeInterop/cinterop/rocksdb.def")
+    val staticLibraries = project.providers.fileContents(interopDefinition).asText.map { definition ->
+        Properties().apply { load(definition.reader()) }.getProperty("staticLibraries")
+            .trim().split(Regex("\\s+"))
+    }
 
     val downloadTask = project.tasks.register<DownloadRocksdbTask>("downloadRocksdb$capitalizedName") {
         group = "rocksdb"
@@ -308,6 +326,8 @@ fun KotlinNativeTarget.configureRocksdbPrebuilt(version: String, baseUrl: String
         this.version.set(version)
         this.baseUrl.set(baseUrl)
         destinationDir.set(prebuiltDirProvider)
+        requiredLibraries.set(staticLibraries)
+        archiveDirectory.set(project.layout.buildDirectory.dir("rocksdb-downloads"))
         enabled = localPrebuiltRoot == null
         if (sha != null) {
             sha256.set(sha)
@@ -315,7 +335,7 @@ fun KotlinNativeTarget.configureRocksdbPrebuilt(version: String, baseUrl: String
     }
 
     val interop = compilations.getByName("main").cinterops.maybeCreate("rocksdb").apply {
-        defFile(project.file("src/nativeInterop/cinterop/rocksdb.def"))
+        defFile(interopDefinition.asFile)
         includeDirs(project.files(includeDir, includeRocksdbDir, includeNestedRocksdbDir))
         compilerOpts(
             "-I${includeDir.absolutePath}",
