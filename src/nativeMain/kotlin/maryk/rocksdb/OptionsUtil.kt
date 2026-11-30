@@ -83,12 +83,11 @@ actual object OptionsUtil {
             error: CValuesRef<CPointerVar<ByteVar>>,
         ) -> CPointer<rocksdb_loaded_cf_options_t>?,
     ) {
-        path.checkedNativePath()
+        val nativePath = path.checkedNativePath()
         configOptions.checkOwningHandle()
         dbOptions.checkOwningHandle()
-        columnFamilyDescriptors.closeOptionsAndClear()
         val descriptorSet = Unit.wrapWithNullErrorThrower { error ->
-            loader(configOptions.native, path.checkedNativePath(), dbOptions.native, error)
+            loader(configOptions.native, nativePath, dbOptions.native, error)
         }
         descriptorSet?.let { bundle ->
             try {
@@ -127,8 +126,7 @@ actual object OptionsUtil {
                     var cfOptions: ColumnFamilyOptions? = copiedOptions
                     try {
                         val descriptor = ColumnFamilyDescriptor(name, copiedOptions)
-                        cfOptions = null
-                        columnFamilyDescriptors += descriptor
+                        if (columnFamilyDescriptors.add(descriptor)) cfOptions = null
                     } finally {
                         cfOptions?.close()
                     }
@@ -141,11 +139,4 @@ actual object OptionsUtil {
             throw throwable
         }
     }
-}
-
-private fun MutableList<ColumnFamilyDescriptor>.closeOptionsAndClear() {
-    for (descriptor in this) {
-        descriptor.getOptions().close()
-    }
-    clear()
 }

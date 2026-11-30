@@ -7,6 +7,7 @@ import kotlin.test.assertSame
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.test.assertEquals
 
 class OptionsLoadingNativeTest {
     @Test
@@ -49,6 +50,38 @@ class OptionsLoadingNativeTest {
                         assertSame(env, loaded.getEnv())
                         assertSame(statistics, loaded.statistics())
                         assertTrue(statistics.isAttachedToNative())
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun loadingKeepsCallerDescriptorsAndOptionsOpen() {
+        val path = createTestDBFolder("OptionsLoadingNativeTest_existing")
+        Options().setCreateIfMissing(true).use { options ->
+            openRocksDB(options, path).close()
+        }
+        ConfigOptions().use { config ->
+            DBOptions().use { loaded ->
+                ColumnFamilyOptions().use { existingOptions ->
+                    val existing = ColumnFamilyDescriptor("existing".encodeToByteArray(), existingOptions)
+                    val descriptors = mutableListOf(existing)
+                    val initialCompression = existingOptions.compressionType()
+                    try {
+                        assertFailsWith<RocksDBException> {
+                            OptionsUtil.loadOptionsFromFile(config, "$path/missing-options", loaded, descriptors)
+                        }
+                        assertEquals(listOf(existing), descriptors)
+                        assertEquals(initialCompression, existingOptions.compressionType())
+
+                        OptionsUtil.loadLatestOptions(config, path, loaded, descriptors)
+                        assertEquals(2, descriptors.size)
+                        assertSame(existing, descriptors.first())
+                        assertTrue(defaultColumnFamily.contentEquals(descriptors.last().getName()))
+                        assertEquals(initialCompression, existingOptions.compressionType())
+                    } finally {
+                        descriptors.drop(1).forEach { it.getOptions().close() }
                     }
                 }
             }
