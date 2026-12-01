@@ -28,9 +28,6 @@ jobs:
           - os: ubuntu-latest
             display-name: Linux targets
             gradle-tasks: linuxX64Test jvmTest
-          - os: ubuntu-24.04-arm
-            display-name: Linux ARM64
-            gradle-tasks: linuxArm64Test
           - os: ubuntu-latest
             display-name: Android Host & Native Link Checks
             gradle-tasks: testAndroidHostTest assembleAndroidMain linkDebugTestAndroidNativeArm32 linkDebugTestAndroidNativeArm64 linkDebugTestAndroidNativeX64 linkDebugTestAndroidNativeX86
@@ -57,3 +54,45 @@ jobs:
 
       - name: Run ${{ matrix.display-name }} tests
         run: ./gradlew --stacktrace --info ${{ matrix.gradle-tasks }}
+
+  linux-arm64-build:
+    name: Linux ARM64 Test Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Cross-link the Linux ARM64 test executable
+        run: ./gradlew --stacktrace linkDebugTestLinuxArm64
+
+      - name: Upload the test executable
+        uses: actions/upload-artifact@v7
+        with:
+          name: linux-arm64-test
+          path: build/bin/linuxArm64/debugTest/test.kexe
+          if-no-files-found: error
+
+  linux-arm64-test:
+    name: Linux ARM64
+    needs: linux-arm64-build
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - name: Download the test executable
+        uses: actions/download-artifact@v8
+        with:
+          name: linux-arm64-test
+
+      - name: Run the tests on ARM64
+        run: |
+          mkdir -p build/test-database
+          chmod +x test.kexe
+          ./test.kexe
