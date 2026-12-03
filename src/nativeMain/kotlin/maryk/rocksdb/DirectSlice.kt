@@ -14,7 +14,7 @@ import kotlinx.cinterop.nativeHeap
 import kotlinx.cinterop.plus
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.readBytes
-import kotlinx.cinterop.set
+import maryk.BufferLifetime
 import maryk.ByteBuffer
 import maryk.DirectByteBuffer
 import maryk.asSizeT
@@ -24,7 +24,8 @@ import platform.posix.memcpy
 actual class DirectSlice() : AbstractSlice<ByteBuffer>() {
     private val scope = Arena()
     private var scopeCleared = false
-    override lateinit var data: ByteBuffer
+    private var lifetime = BufferLifetime()
+    override var data: ByteBuffer = DirectByteBuffer(emptyByte.ptr, 0, lifetime)
 
     override fun disposeInternal() {
         clearScope()
@@ -32,35 +33,37 @@ actual class DirectSlice() : AbstractSlice<ByteBuffer>() {
     }
 
     private fun clearScope() {
+        lifetime.close()
         if (!scopeCleared) {
             scope.clear()
             scopeCleared = true
         }
     }
+
     actual constructor(str: String) : this() {
         val bytes = str.encodeToByteArray()
-        data = if (bytes.isEmpty()) {
-            DirectByteBuffer(emptyByte.ptr, 0)
-        } else {
-            DirectByteBuffer(scope.allocArrayOf(bytes), bytes.size)
+        if (bytes.isNotEmpty()) {
+            data = DirectByteBuffer(scope.allocArrayOf(bytes), bytes.size, lifetime)
         }
     }
 
-    actual constructor(data: ByteBuffer) : this() {
-        require(data is DirectByteBuffer) { "DirectSlice requires a direct ByteBuffer" }
-        this.data = scope.copyBuffer(data, data.capacity)
-    }
+    actual constructor(data: ByteBuffer) : this(data, data.capacity)
 
     actual constructor(data: ByteBuffer, length: Int) : this() {
         require(data is DirectByteBuffer) { "DirectSlice requires a direct ByteBuffer" }
         require(length >= 0) { "length must be non-negative" }
         require(length <= data.capacity) { "length must not exceed buffer capacity" }
-        this.data = scope.copyBuffer(data, length)
+        if (length > 0) {
+            val source = data.pointer()
+            val pointer: CPointer<ByteVar> = scope.allocArray(length)
+            memcpy(pointer, source, length.asSizeT())
+            this.data = DirectByteBuffer(pointer, length, lifetime)
+        }
     }
 
     override fun getData(): ByteBuffer {
         checkOpen()
-        return data
+        return DirectByteBuffer(data.pointer(), data.capacity, data.lifetime)
     }
 
     actual override operator fun get(offset: Int): Byte {
@@ -71,14 +74,15 @@ actual class DirectSlice() : AbstractSlice<ByteBuffer>() {
     actual override fun clear() {
         checkOpen()
         clearScope()
-        data = DirectByteBuffer(emptyByte.ptr, 0)
+        lifetime = BufferLifetime()
+        data = DirectByteBuffer(emptyByte.ptr, 0, lifetime)
     }
 
     actual override fun removePrefix(n: Int) {
         checkOpen()
         require(n >= 0) { "prefix length must be non-negative" }
         require(n <= data.capacity) { "prefix length must not exceed slice length" }
-        data = DirectByteBuffer(data.nativePointer.plus(n)!!, data.capacity - n)
+        data = DirectByteBuffer(data.pointer().plus(n)!!, data.capacity - n, data.lifetime)
     }
 
     override fun size(): Int {
@@ -94,26 +98,17 @@ actual class DirectSlice() : AbstractSlice<ByteBuffer>() {
     @OptIn(ExperimentalStdlibApi::class, UnsafeNumber::class)
     override fun toString(hex: Boolean): String {
         checkOpen()
+        val pointer = data.pointer()
         return if (hex) {
-            data.nativePointer.toByteArray(data.capacity.asSizeT()).toHexString()
+            pointer.toByteArray(data.capacity.asSizeT()).toHexString()
         } else {
-            val length = data.nativePointer.lengthUntilNullByte(data.capacity)
-            data.nativePointer.readBytes(length).decodeToString()
+            val length = pointer.lengthUntilNullByte(data.capacity)
+            pointer.readBytes(length).decodeToString()
         }
     }
 }
 private val emptyByte = nativeHeap.alloc<ByteVar>()
-actual val DirectSliceNone = DirectSlice(DirectByteBuffer(emptyByte.ptr, 0))
-
-private fun Arena.copyBuffer(buffer: ByteBuffer, length: Int): DirectByteBuffer {
-    if (length == 0) {
-        return DirectByteBuffer(emptyByte.ptr, 0)
-    }
-
-    val pointer: CPointer<ByteVar> = allocArray(length)
-    memcpy(pointer, buffer.nativePointer, length.asSizeT())
-    return DirectByteBuffer(pointer, length)
-}
+actual val DirectSliceNone = DirectSlice()
 
 private fun CPointer<ByteVar>.lengthUntilNullByte(maxLength: Int): Int {
     for (index in 0 until maxLength) {

@@ -3,6 +3,7 @@ package maryk.rocksdb
 import maryk.rocksdb.util.ThreadSafeCounter
 import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -135,13 +136,22 @@ class ReadOptionsNativeTest {
     }
 
     @Test
-    fun iterateBoundsRejectClosedDirectSlice() {
-        ReadOptions().use { options ->
-            val bound = DirectSlice("z")
-            bound.close()
-
-            assertFailsWith<IllegalStateException> {
-                options.setIterateUpperBound(bound)
+    fun rejectedBoundsLeaveExistingIteratorsUsable() {
+        openRocksDB(createTestDBFolder("ReadOptionsNativeTest_rejected_bounds")).use { db ->
+            val key = "m".encodeToByteArray()
+            db.put(key, key)
+            ReadOptions().use { options ->
+                Slice("a").use { options.setIterateLowerBound(it) }
+                Slice("z").use { options.setIterateUpperBound(it) }
+                db.newIterator(options).use { iterator ->
+                    val closed = DirectSlice("b").also { it.close() }
+                    iterator.seekToFirst()
+                    assertFailsWith<IllegalStateException> { options.setIterateLowerBound(closed) }
+                    assertTrue(iterator.isValid())
+                    assertFailsWith<IllegalStateException> { options.setIterateUpperBound(closed) }
+                    iterator.seekToFirst()
+                    assertContentEquals(key, iterator.key())
+                }
             }
         }
     }

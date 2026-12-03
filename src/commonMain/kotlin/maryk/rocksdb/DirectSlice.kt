@@ -2,6 +2,10 @@ package maryk.rocksdb
 
 import maryk.ByteBuffer
 
+/**
+ * A slice backed by a direct buffer. Use the buffer returned by [data] until
+ * the slice is cleared or closed.
+ */
 expect class DirectSlice: AbstractSlice<ByteBuffer> {
     /**
      * Constructs a slice
@@ -27,7 +31,7 @@ expect class DirectSlice: AbstractSlice<ByteBuffer> {
      * read from the provided
      * ByteBuffer
      *
-     * @param data The bugger containing the data
+     * @param data The buffer containing the data
      */
     constructor(data: ByteBuffer)
 

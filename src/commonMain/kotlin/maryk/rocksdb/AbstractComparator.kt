@@ -35,6 +35,7 @@ expect abstract class AbstractComparator protected constructor() : RocksCallback
      * it would be unconventional to modify the "limit" or any of the
      * underlying bytes. As a callback, RocksJava will ensure that {@code a}
      * is a different instance from {@code b}.
+     * The buffers are borrowed for the duration of the callback.
      *
      * @param a buffer containing the first key in its "remaining" elements
      * @param b buffer containing the second key in its "remaining" elements

@@ -10,10 +10,8 @@ package maryk.rocksdb
  */
 expect class Slice : AbstractSlice<ByteArray> {
     /**
-     * Constructs a slice where the data is taken from
-     * a String.
-     *
-     * @param str String value.
+     * Constructs a slice from a string using platform-specific encoding.
+     * Use [sliceFromUtf8] for keys stored as standard UTF-8 bytes.
      */
     constructor(str: String)
 

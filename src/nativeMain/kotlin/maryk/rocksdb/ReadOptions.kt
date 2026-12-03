@@ -281,8 +281,8 @@ actual class ReadOptions private constructor(val native: CPointer<rocksdb_readop
 
     actual fun setIterateUpperBound(iterateUpperBound: AbstractSlice<*>): ReadOptions {
         checkOwningHandle()
-        invalidateBorrowedIterators()
         upperBound = updateBound(upperBound, iterateUpperBound) { pointer, length ->
+            invalidateBorrowedIterators()
             rocksdb_readoptions_set_iterate_upper_bound(native, pointer, length)
         }
         return this
@@ -292,8 +292,8 @@ actual class ReadOptions private constructor(val native: CPointer<rocksdb_readop
 
     actual fun setIterateLowerBound(iterateLowerBound: AbstractSlice<*>): ReadOptions {
         checkOwningHandle()
-        invalidateBorrowedIterators()
         lowerBound = updateBound(lowerBound, iterateLowerBound) { pointer, length ->
+            invalidateBorrowedIterators()
             rocksdb_readoptions_set_iterate_lower_bound(native, pointer, length)
         }
         return this
@@ -337,7 +337,7 @@ private data class BoundBuffer(
         pointer?.let { nativeHeap.free(it.rawValue) }
     }
 
-    fun toSlice(): Slice = Slice(bytes.copyOf())
+    fun toSlice(): Slice = Slice(bytes)
 }
 
 private inline fun updateBound(
@@ -373,7 +373,7 @@ private inline fun updateBound(
 }
 
 private fun AbstractSlice<*>.copyBytes(): ByteArray = when (this) {
-    is Slice -> data.copyOf()
+    is Slice -> data()
     is DirectSlice -> data().array()
     else -> when (val raw = data()) {
         is ByteArray -> raw.copyOf()

@@ -1,14 +1,20 @@
 package maryk.rocksdb
 
-actual class Slice actual constructor(
+actual class Slice : AbstractSlice<ByteArray> {
     override var data: ByteArray
-) : AbstractSlice<ByteArray>() {
+
     actual constructor(str: String) : this(str.encodeToByteArray())
 
-    actual constructor(data: ByteArray, offset: Int) : this(data.copyOfRange(offset, data.size))
+    actual constructor(data: ByteArray) : super() {
+        this.data = data.copyOf()
+    }
+
+    actual constructor(data: ByteArray, offset: Int) : super() {
+        this.data = data.copyOfRange(offset, data.size)
+    }
 
     override fun getData(): ByteArray {
-        return data
+        return data.copyOf()
     }
 
     actual override fun clear() {

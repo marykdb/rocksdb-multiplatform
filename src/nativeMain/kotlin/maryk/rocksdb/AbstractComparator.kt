@@ -18,6 +18,7 @@ import maryk.ByteBuffer
 import maryk.DirectByteBuffer
 import maryk.asSizeT
 import maryk.sizeTToInt
+import maryk.withBufferLifetime
 import platform.posix.memcpy
 import rocksdb.rocksdb_comparator_destroy
 import rocksdb.rocksdb_comparator_get_comparator_type
@@ -102,10 +103,12 @@ actual abstract class AbstractComparator
                             return@staticCFunction 0
                         }
 
-                        comparator.compare(
-                            DirectByteBuffer(aPtr, sizeTToInt(aLen, "comparator key")),
-                            DirectByteBuffer(bPtr, sizeTToInt(bLen, "comparator key")),
-                        )
+                        withBufferLifetime { lifetime ->
+                            comparator.compare(
+                                DirectByteBuffer(aPtr, sizeTToInt(aLen, "comparator key"), lifetime),
+                                DirectByteBuffer(bPtr, sizeTToInt(bLen, "comparator key"), lifetime),
+                            )
+                        }
                     } catch (_: Throwable) {
                         0
                     }

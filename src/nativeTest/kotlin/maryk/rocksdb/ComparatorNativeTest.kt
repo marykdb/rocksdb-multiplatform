@@ -4,7 +4,9 @@ import maryk.ByteBuffer
 import maryk.rocksdb.util.ThreadSafeCounter
 import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
+import kotlin.concurrent.AtomicReference
 
 class ComparatorNativeTest {
     init {
@@ -28,6 +30,31 @@ class ComparatorNativeTest {
             }
 
         assertTrue(callbackCount.value() > 0, "Expected RocksDB to invoke the comparator callback")
+    }
+
+    @Test
+    fun keyBuffersAreOnlyReadableDuringTheCallback() {
+        val dbPath = createTestDBFolder("ComparatorNativeTest_buffer_lifetime")
+        val comparedKeys = AtomicReference<Pair<ByteBuffer, ByteBuffer>?>(null)
+        val comparator = object : AbstractComparator() {
+            override fun name() = "BufferLifetimeComparator"
+
+            override fun compare(a: ByteBuffer, b: ByteBuffer): Int {
+                val order = a.compareTo(b)
+                comparedKeys.value = a to b
+                return order
+            }
+        }
+        Options().setCreateIfMissing(true).setComparator(comparator).use { options ->
+            openRocksDB(options, dbPath).use { db ->
+                db.put(byteArrayOf(1), byteArrayOf(11))
+                db.put(byteArrayOf(2), byteArrayOf(22))
+            }
+        }
+
+        val (first, second) = checkNotNull(comparedKeys.value)
+        assertFailsWith<IllegalStateException> { first.array() }
+        assertFailsWith<IllegalStateException> { second.array() }
     }
 }
 

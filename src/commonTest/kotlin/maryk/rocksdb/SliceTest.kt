@@ -1,6 +1,7 @@
 package maryk.rocksdb
 
 import maryk.assertContentEquals
+import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -33,12 +34,49 @@ class SliceTest {
     }
 
     @Test
+    fun utf8SliceUsesTheSameBytesAsUnicodeDatabaseKeys() {
+        val path = createTestDBFolder("SliceTest_utf8_bound")
+        val keys = listOf("A", "😀", "🙂", "🙃")
+        openRocksDB(path).use { db ->
+            for (key in keys) db.put(key.encodeToByteArray(), byteArrayOf(1))
+            sliceFromUtf8("🙂").use { bound ->
+                ReadOptions().setIterateUpperBound(bound).use { options ->
+                    db.newIterator(options).use { iterator ->
+                        val seen = mutableListOf<String>()
+                        iterator.seekToFirst()
+                        while (iterator.isValid()) {
+                            seen += iterator.key().decodeToString()
+                            iterator.next()
+                        }
+                        iterator.status()
+                        assertEquals(keys.take(2), seen)
+                    }
+                }
+            }
+        }
+        sliceFromUtf8("é\u0000🙂").use { slice ->
+            assertContentEquals("é\u0000🙂".encodeToByteArray(), slice.data())
+        }
+    }
+
+    @Test
     fun sliceClear() {
         Slice("abc").use { slice ->
             assertEquals("abc", slice.toString())
             slice.clear()
             assertTrue(slice.toString().isEmpty())
             slice.clear()  // make sure we don't double-free
+        }
+    }
+
+    @Test
+    fun sliceOwnsACopyOfItsBytes() {
+        val source = byteArrayOf(1, 0, -1)
+        Slice(source).use { slice ->
+            source[0] = 2
+            slice.data()[2] = 3
+
+            assertContentEquals(byteArrayOf(1, 0, -1), slice.data())
         }
     }
 

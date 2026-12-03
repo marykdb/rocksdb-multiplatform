@@ -1,6 +1,7 @@
 package maryk.rocksdb
 
 import maryk.allocateDirectByteBuffer
+import maryk.limit
 import maryk.wrapByteBuffer
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -69,6 +70,29 @@ class DirectSliceTest {
             buffer.put(data)
             DirectSlice(buffer, 4).use { directSlice ->
                 assertEquals("Some", directSlice.toString())
+            }
+        }
+    }
+
+    @Test
+    fun bufferViewsHaveIndependentCursorsAndShareSliceBytes() {
+        DirectSlice("abc").use { slice ->
+            DirectSlice("axc").use { expected ->
+                val first = slice.data()
+                first.put("ax".encodeToByteArray())
+                first.limit(1)
+
+                assertEquals(3, slice.size())
+                assertEquals('c'.code.toByte(), slice[2])
+                assertEquals(0, slice.compare(expected))
+                assertEquals(expected.hashCode(), slice.hashCode())
+
+                val second = slice.data()
+                assertEquals(0, second.position())
+                assertEquals(3, second.remaining())
+                assertEquals('x'.code.toByte(), second[1])
+                assertEquals(1, first.position())
+                assertEquals(0, first.remaining())
             }
         }
     }
