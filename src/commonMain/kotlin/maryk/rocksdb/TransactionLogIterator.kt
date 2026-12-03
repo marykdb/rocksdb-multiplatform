@@ -21,7 +21,8 @@ expect class TransactionLogIterator : RocksObject {
     fun status()
 
     /**
-     * Returns the current batch.
+     * Takes the current batch. Call this once per valid position and close the
+     * returned [WriteBatch] when it is no longer needed.
      */
     fun getBatch(): TransactionLogBatchResult
 }

@@ -16,61 +16,69 @@ import rocksdb.rocksdb_wal_iter_get_batch
 import rocksdb.rocksdb_wal_iter_next
 import rocksdb.rocksdb_wal_iter_status
 import rocksdb.rocksdb_wal_iter_valid
+import kotlin.concurrent.Volatile
 
 @OptIn(ExperimentalForeignApi::class)
 actual class TransactionLogIterator internal constructor(
     internal val native: CPointer<rocksdb_wal_iterator_t>,
-    private var owner: RocksDB? = null,
+    owner: RocksDB,
 ) : RocksObject() {
-    actual fun isValid(): Boolean {
-        checkOwningHandle()
-        return rocksdb_wal_iter_valid(native).toBoolean()
+    @Volatile
+    private var owner: RocksDB? = owner
+    private var batchRetrieved = false
+
+    actual fun isValid(): Boolean = withOpenIterator {
+        rocksdb_wal_iter_valid(native).toBoolean()
     }
 
-    actual fun next() {
-        checkOwningHandle()
+    actual fun next() = withOpenIterator {
         rocksdb_wal_iter_next(native)
+        batchRetrieved = false
     }
 
     @Throws(RocksDBException::class)
-    actual fun status() {
-        checkOwningHandle()
+    actual fun status(): Unit = withOpenIterator {
         wrapWithErrorThrower { error ->
             rocksdb_wal_iter_status(native, error)
         }
     }
 
-    actual fun getBatch(): TransactionLogBatchResult = memScoped {
-        check(isValid()) { "Transaction log iterator is not valid." }
-        val sequenceNumber = alloc<uint64_tVar>()
-        val batchPointer = requireNotNull(rocksdb_wal_iter_get_batch(native, sequenceNumber.ptr)) {
-            "RocksDB returned null WAL batch for a valid iterator"
+    actual fun getBatch(): TransactionLogBatchResult = withOpenIterator {
+        memScoped {
+            check(rocksdb_wal_iter_valid(native).toBoolean()) { "Transaction log iterator is not valid." }
+            check(!batchRetrieved) { "The current WAL batch has already been retrieved." }
+            val sequenceNumber = alloc<uint64_tVar>()
+            batchRetrieved = true
+            val batchPointer = requireNotNull(rocksdb_wal_iter_get_batch(native, sequenceNumber.ptr)) {
+                "RocksDB returned null WAL batch for a valid iterator"
+            }
+            val batch = WriteBatch(batchPointer)
+            try {
+                TransactionLogBatchResult(sequenceNumber.value.toCheckedLong("WAL sequence number"), batch)
+            } catch (throwable: Throwable) {
+                batch.close()
+                throw throwable
+            }
         }
-        val batch = WriteBatch(batchPointer)
-        try {
-            TransactionLogBatchResult(sequenceNumber.value.toCheckedLong("WAL sequence number"), batch)
-        } catch (throwable: Throwable) {
-            batch.close()
-            throw throwable
+    }
+
+    private fun <T> withOpenIterator(block: () -> T): T {
+        val db = checkNotNull(owner) { "Transaction log iterator is closed." }
+        return db.withLifecycleLock {
+            checkOwningHandle()
+            block()
         }
     }
 
     override fun close() {
-        val db = owner
-        if (db != null) {
-            db.withLifecycleLock { closeLocked() }
-        } else {
-            closeLocked()
-        }
-    }
-
-    private fun closeLocked() {
-        val db = owner
-        if (tryClose()) {
-            rocksdb_wal_iter_destroy(native)
-            db?.unregisterBorrowedTransactionLogIterator(this)
-            owner = null
-            super.close()
+        val db = owner ?: return
+        db.withLifecycleLock {
+            if (tryClose()) {
+                rocksdb_wal_iter_destroy(native)
+                db.unregisterBorrowedTransactionLogIterator(this)
+                owner = null
+                super.close()
+            }
         }
     }
 
