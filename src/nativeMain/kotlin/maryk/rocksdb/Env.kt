@@ -7,6 +7,8 @@ import rocksdb.rocksdb_create_default_env
 actual abstract class Env
 protected constructor(internal val native: CPointer<rocksdb_env_t>?)
     : RocksObject() {
+    internal open fun hasHostFileSystem(): Boolean = false
+
     actual fun getBackgroundThreads(priority: Priority): Int {
         checkOwningHandle()
         return rocksdb.rocksdb_env_get_background_threads_with_priority(native, priority.value.toInt())

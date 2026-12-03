@@ -17,6 +17,10 @@ actual class ConfigOptions internal constructor(
     internal val native: CPointer<rocksdb_configoptions_t>,
 ) : RocksObject() {
     private var envRef: Env? = null
+    internal var inputStringsEscaped: Boolean = true
+        private set
+
+    internal fun optionsEnvironment(): Env = envRef ?: getDefaultEnv()
 
     actual constructor() : this(
         requireNotNull(rocksdb_configoptions_create()) {
@@ -55,6 +59,7 @@ actual class ConfigOptions internal constructor(
     actual fun setInputStringsEscaped(escaped: Boolean): ConfigOptions {
         checkOwningHandle()
         rocksdb_configoptions_set_input_strings_escaped(native, escaped.toUByte())
+        inputStringsEscaped = escaped
         return this
     }
 

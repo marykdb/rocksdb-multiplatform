@@ -2,13 +2,9 @@
 
 package maryk.rocksdb
 
-import cnames.structs.rocksdb_configoptions_t
 import cnames.structs.rocksdb_loaded_cf_options_t
 import cnames.structs.rocksdb_options_t
-import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
-import kotlinx.cinterop.CPointerVar
-import kotlinx.cinterop.CValuesRef
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
@@ -18,17 +14,24 @@ import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
 import maryk.asSizeT
+import maryk.rocksdb.util.BytewiseComparator
+import maryk.rocksdb.util.IntComparator
+import maryk.rocksdb.util.ReverseBytewiseComparator
 import maryk.sizeTToInt
+import maryk.usePointer
+import maryk.wrapWithErrorThrower
 import maryk.wrapWithNullErrorThrower
 import platform.posix.size_tVar
 import rocksdb.rocksdb_free
+import rocksdb.rocksdb_options_create
 import rocksdb.rocksdb_options_create_copy
+import rocksdb.rocksdb_options_destroy
+import rocksdb.rocksdb_options_set_merge_operator_name
 import rocksdb.rocksdb_optionsutil_descriptor_name
 import rocksdb.rocksdb_optionsutil_descriptor_options
 import rocksdb.rocksdb_optionsutil_descriptors_count
 import rocksdb.rocksdb_optionsutil_descriptors_destroy
 import rocksdb.rocksdb_optionsutil_get_latest_options_file_name
-import rocksdb.rocksdb_optionsutil_load_latest_options
 import rocksdb.rocksdb_optionsutil_load_options_from_file
 
 actual object OptionsUtil {
@@ -39,9 +42,20 @@ actual object OptionsUtil {
         dbOptions: DBOptions,
         columnFamilyDescriptors: MutableList<ColumnFamilyDescriptor>,
     ) {
-        loadDescriptors(configOptions, dbPath, dbOptions, columnFamilyDescriptors) { config, path, options, error ->
-            rocksdb_optionsutil_load_latest_options(config, path, options, error)
-        }
+        val env = configOptions.hostOptionsEnvironment()
+        val filename = getLatestOptionsFileName(dbPath, env)
+        loadOptionsFromFile(configOptions, "$dbPath/$filename", dbOptions, columnFamilyDescriptors)
+    }
+
+    @Throws(RocksDBException::class)
+    actual fun loadLatestOptions(
+        configOptions: ConfigOptions,
+        dbPath: String,
+        env: Env,
+        configureColumnFamily: (ColumnFamilyDescriptor) -> Unit,
+    ): LoadedOptions {
+        val filename = getLatestOptionsFileName(dbPath, env)
+        return loadOptionsFromFile(configOptions, "$dbPath/$filename", configureColumnFamily)
     }
 
     @Throws(RocksDBException::class)
@@ -51,8 +65,89 @@ actual object OptionsUtil {
         dbOptions: DBOptions,
         columnFamilyDescriptors: MutableList<ColumnFamilyDescriptor>,
     ) {
-        loadDescriptors(configOptions, optionsFilePath, dbOptions, columnFamilyDescriptors) { config, path, options, error ->
-            rocksdb_optionsutil_load_options_from_file(config, path, options, error)
+        configOptions.hostOptionsEnvironment()
+        val path = optionsFilePath.checkedNativePath()
+        val bytes = readStoredOptionsBytes(path)
+        val stored = parseStoredColumnFamilyOptions(bytes, path)
+        withOptionsSnapshot(path, bytes) { snapshot ->
+            loadFile(configOptions, snapshot, dbOptions, columnFamilyDescriptors, stored)
+        }
+    }
+
+    @Throws(RocksDBException::class)
+    actual fun loadOptionsFromFile(
+        configOptions: ConfigOptions,
+        optionsFilePath: String,
+        configureColumnFamily: (ColumnFamilyDescriptor) -> Unit,
+    ): LoadedOptions {
+        configOptions.checkedOptionsEnvironment()
+        val path = optionsFilePath.checkedNativePath()
+        return loadOwnedOptions(configureColumnFamily) { options, descriptors ->
+            loadFile(configOptions, path, options, descriptors)
+        }
+    }
+
+    private fun loadFile(
+        configOptions: ConfigOptions,
+        path: String,
+        dbOptions: DBOptions,
+        columnFamilyDescriptors: MutableList<ColumnFamilyDescriptor>,
+        stored: List<StoredColumnFamilyOptions>? = null,
+    ) {
+        loadDescriptors(
+            dbOptions, columnFamilyDescriptors, stored, configOptions.inputStringsEscaped,
+        ) { loaded ->
+            Unit.wrapWithNullErrorThrower { error ->
+                rocksdb_optionsutil_load_options_from_file(configOptions.native, path, loaded, error)
+            }
+        }
+    }
+
+    private inline fun loadDescriptors(
+        dbOptions: DBOptions,
+        columnFamilyDescriptors: MutableList<ColumnFamilyDescriptor>,
+        stored: List<StoredColumnFamilyOptions>? = null,
+        inputStringsEscaped: Boolean,
+        load: (CPointer<rocksdb_options_t>) -> CPointer<rocksdb_loaded_cf_options_t>?,
+    ) {
+        dbOptions.checkOwningHandle()
+        val outputStartSize = columnFamilyDescriptors.size
+        val descriptors = mutableListOf<ColumnFamilyDescriptor>()
+        val loaded = requireNotNull(rocksdb_options_create()) { "Unable to allocate loaded DB options." }
+        var adopted = false
+        try {
+            val bundle = requireNotNull(load(loaded)) { "RocksDB returned no loaded options." }
+            try {
+                val count = sizeTToInt(rocksdb_optionsutil_descriptors_count(bundle), "column family descriptor count")
+                if (stored != null && stored.size != count) {
+                    throw RocksDBException("Stored and loaded column-family counts differ.")
+                }
+                for (index in 0 until count) {
+                    descriptors += copyDescriptor(bundle, index, stored?.get(index), inputStringsEscaped)
+                }
+            } finally {
+                rocksdb_optionsutil_descriptors_destroy(bundle)
+            }
+
+            for (descriptor in descriptors) {
+                check(columnFamilyDescriptors.add(descriptor)) { "The output list rejected a column-family descriptor." }
+            }
+            dbOptions.adoptLoadedOptions(loaded)
+            adopted = true
+        } catch (failure: Throwable) {
+            try {
+                while (columnFamilyDescriptors.size > outputStartSize) {
+                    columnFamilyDescriptors.removeAt(columnFamilyDescriptors.lastIndex)
+                }
+            } catch (cleanupFailure: Throwable) {
+                if (cleanupFailure !== failure) failure.addSuppressed(cleanupFailure)
+            }
+            for (descriptor in descriptors) {
+                if (columnFamilyDescriptors.none { it === descriptor }) descriptor.getOptions().close()
+            }
+            throw failure
+        } finally {
+            if (!adopted) rocksdb_options_destroy(loaded)
         }
     }
 
@@ -71,72 +166,116 @@ actual object OptionsUtil {
         }.orEmpty()
     }
 
-    private inline fun loadDescriptors(
-        configOptions: ConfigOptions,
-        path: String,
-        dbOptions: DBOptions,
-        columnFamilyDescriptors: MutableList<ColumnFamilyDescriptor>,
-        crossinline loader: (
-            config: CValuesRef<rocksdb_configoptions_t>?,
-            path: String?,
-            options: CPointer<rocksdb_options_t>,
-            error: CValuesRef<CPointerVar<ByteVar>>,
-        ) -> CPointer<rocksdb_loaded_cf_options_t>?,
-    ) {
-        val nativePath = path.checkedNativePath()
-        configOptions.checkOwningHandle()
-        dbOptions.checkOwningHandle()
-        val descriptorSet = Unit.wrapWithNullErrorThrower { error ->
-            loader(configOptions.native, nativePath, dbOptions.native, error)
-        }
-        descriptorSet?.let { bundle ->
-            try {
-                dbOptions.onNativeOptionsReplaced()
-                populateDescriptors(bundle, columnFamilyDescriptors)
-            } finally {
-                rocksdb_optionsutil_descriptors_destroy(bundle)
+    private fun ConfigOptions.checkedOptionsEnvironment(): Env {
+        checkOwningHandle()
+        return optionsEnvironment().also { it.checkOwningHandle() }
+    }
+
+    private fun ConfigOptions.hostOptionsEnvironment(): Env =
+        checkedOptionsEnvironment().also { env ->
+            if (!env.hasHostFileSystem()) {
+                throw RocksDBException(
+                    "Cannot inspect OPTIONS in this environment. Load a specific file with explicit callback configuration.",
+                )
             }
+        }
+
+    private fun copyDescriptor(
+        bundle: CPointer<rocksdb_loaded_cf_options_t>,
+        index: Int,
+        stored: StoredColumnFamilyOptions?,
+        inputStringsEscaped: Boolean,
+    ): ColumnFamilyDescriptor = memScoped {
+        val length = alloc<size_tVar>()
+        val name = requireNotNull(rocksdb_optionsutil_descriptor_name(bundle, index.asSizeT(), length.ptr)) {
+            "RocksDB returned null column-family descriptor name at index $index."
+        }.readBytes(sizeTToInt(length.value, "column family name"))
+        val options = requireNotNull(rocksdb_optionsutil_descriptor_options(bundle, index.asSizeT()))
+        val copied = ColumnFamilyOptions.wrap(
+            requireNotNull(rocksdb_options_create_copy(options)) { "Unable to copy column-family options." },
+            owning = true,
+        )
+        try {
+            val comparator = stored?.comparator?.let { value ->
+                if ('=' !in value) value
+                else value.serializedOptionProperties()?.takeIf { it.size == 1 }?.get("id") ?: value
+            }
+            when (comparator) {
+                null,
+                BYTEWISE_COMPARATOR_NAME, REVERSE_BYTEWISE_COMPARATOR_NAME,
+                "$BYTEWISE_COMPARATOR_NAME.u64ts", "$REVERSE_BYTEWISE_COMPARATOR_NAME.u64ts" -> Unit
+                "rocksdb.java.BytewiseComparator" ->
+                    BytewiseComparator(null).use(copied::setComparator)
+                "rocksdb.java.ReverseBytewiseComparator" ->
+                    ReverseBytewiseComparator(null).use(copied::setComparator)
+                "rocksdb.java.IntComparator" ->
+                    IntComparator(null).use(copied::setComparator)
+                // RocksDB can successfully load OPTIONS while ignoring an unregistered comparator.
+                else -> throw RocksDBException("Cannot restore stored comparator '${stored.comparator}' at column-family index $index.")
+            }
+            stored?.mergeOperator?.let {
+                restoreMergeOperator(copied, it, inputStringsEscaped, stored.mergeOperatorKey == "merge_operator.id")
+            }
+            ColumnFamilyDescriptor(name, copied)
+        } catch (failure: Throwable) {
+            copied.close()
+            throw failure
         }
     }
 
-    private fun populateDescriptors(
-        bundle: CPointer<rocksdb_loaded_cf_options_t>?,
-        columnFamilyDescriptors: MutableList<ColumnFamilyDescriptor>,
+    private fun restoreMergeOperator(
+        options: ColumnFamilyOptions,
+        value: ByteArray,
+        inputStringsEscaped: Boolean,
+        explicitId: Boolean,
     ) {
-        val count = sizeTToInt(rocksdb_optionsutil_descriptors_count(bundle), "column family descriptor count")
-        if (count == 0) return
-        val outputStartSize = columnFamilyDescriptors.size
-        try {
-            repeat(count) { index ->
-                memScoped {
-                    val length = alloc<size_tVar>()
-                    val namePtr = rocksdb_optionsutil_descriptor_name(bundle, index.asSizeT(), length.ptr)
-                    val name = requireNotNull(namePtr) {
-                        "RocksDB returned null column family descriptor name at index $index"
-                    }.readBytes(sizeTToInt(length.value, "column family name"))
-                    val optionsPtr = rocksdb_optionsutil_descriptor_options(bundle, index.asSizeT())
-                    requireNotNull(optionsPtr) { "Column family options pointer was null" }
-
-                    val copiedOptions = ColumnFamilyOptions.wrap(
-                        requireNotNull(rocksdb_options_create_copy(optionsPtr)) {
-                            "Unable to copy column family options"
-                        },
-                        owning = true,
-                    )
-                    var cfOptions: ColumnFamilyOptions? = copiedOptions
-                    try {
-                        val descriptor = ColumnFamilyDescriptor(name, copiedOptions)
-                        if (columnFamilyDescriptors.add(descriptor)) cfOptions = null
-                    } finally {
-                        cfOptions?.close()
+        val name = value.decodeToString()
+        when {
+            name.isEmpty() || name == "nullptr" -> return
+            explicitId -> options.setMergeOperatorName(name)
+            name == "StringAppendOperator" || name == "StringAppendTESTOperator" ->
+                throw RocksDBException("Cannot restore '$name' without an explicit delimiter.")
+            name.startsWith(StringAppendOperator.PERSISTED_PREFIX) ||
+                name.startsWith(StringAppendOperator.LEGACY_PREFIX) ->
+                StringAppendOperator.fromPersistedName(name).use(options::setMergeOperator)
+            else -> {
+                // The engine can accept a stored delimiter while trimming decoded
+                // edge whitespace or unescaping a backslash twice.
+                StringAppendOperator.fromRegisteredOptionsValue(value, inputStringsEscaped, onlyIfLossy = true)?.let {
+                    it.use(options::setMergeOperator)
+                    return
+                }
+                // The options-file loader can silently omit an unregistered operator.
+                // Ask RocksDB to resolve it independently, retaining the already loaded
+                // configuration and its original delimiter bytes on success.
+                val probe = requireNotNull(rocksdb_options_create()) { "Unable to validate the stored merge operator." }
+                try {
+                    wrapWithErrorThrower { error ->
+                        value.usePointer { pointer ->
+                            rocksdb_options_set_merge_operator_name(probe, pointer, value.size.asSizeT(), error)
+                        }
                     }
+                } catch (failure: RocksDBException) {
+                    val properties = name.serializedOptionProperties()
+                    val id = properties?.get("id")
+                    if (properties?.size == 1 && (id == "" || id == "nullptr")) return
+                    if (failure.getStatus()?.getCode() != StatusCode.InvalidArgument ||
+                        (properties != null && properties.keys != setOf("id", "delimiter"))
+                    ) throw failure
+                    val operator = StringAppendOperator.fromRegisteredOptionsValue(value, inputStringsEscaped)
+                        ?: throw failure
+                    operator.use(options::setMergeOperator)
+                } finally {
+                    rocksdb_options_destroy(probe)
                 }
             }
-        } catch (throwable: Throwable) {
-            while (columnFamilyDescriptors.size > outputStartSize) {
-                columnFamilyDescriptors.removeAt(columnFamilyDescriptors.lastIndex).getOptions().close()
-            }
-            throw throwable
         }
     }
+
+    private fun String.serializedOptionProperties(): Map<String, String>? =
+        try {
+            parsedLiveOptionValues(this, ignoreUnknown = false) {}
+        } catch (_: IllegalArgumentException) {
+            null
+        }
 }

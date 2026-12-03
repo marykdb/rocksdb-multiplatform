@@ -22,6 +22,8 @@ class RocksEnv
  */
 internal constructor(native: CPointer<rocksdb_env_t>?) : Env(native) {
 
+    override fun hasHostFileSystem(): Boolean = true
+
     // This facade is shared for the lifetime of the process, just like the
     // underlying default environment. A caller must not invalidate it.
     override fun close() = Unit

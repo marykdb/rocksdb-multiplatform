@@ -9,6 +9,8 @@ actual class TimedEnv actual constructor(
 ) {
     private var baseEnvRef: Env? = baseEnv
 
+    override fun hasHostFileSystem(): Boolean = baseEnvRef?.hasHostFileSystem() == true
+
     override fun close() {
         super.close()
         baseEnvRef = null

@@ -177,21 +177,33 @@ actual fun Options.addEventListener(listener: EventListener): Options {
 }
 
 actual class DBOptions internal constructor(
-    internal val native: CPointer<rocksdb_options_t>
+    native: CPointer<rocksdb_options_t>
 ) : RocksObject(), DBOptionsInterface<DBOptions> {
+    internal var native: CPointer<rocksdb_options_t> = native
+        private set
     private var statistics: Statistics? = null
     private var writeBufferManager: WriteBufferManager? = null
     private var env: Env? = null
 
     actual constructor() : this(requireNotNull(rocksdb_options_create()) { "Unable to allocate RocksDB DB options" })
 
-    internal fun onNativeOptionsReplaced() {
+    internal fun <T : Any> replaceNativeOptions(replace: () -> T): T {
+        checkOwningHandle()
+        val result = statistics?.replaceOptions(native, replace) ?: replace()
         // These runtime resources are not restored from an engine OPTIONS file.
         // Their old Kotlin references must not describe the replacement options.
-        statistics?.disconnectFromNative(native)
         statistics = null
         writeBufferManager = null
         env = null
+        return result
+    }
+
+    internal fun adoptLoadedOptions(loaded: CPointer<rocksdb_options_t>) {
+        val previous = native
+        replaceNativeOptions {
+            native = loaded
+            rocksdb_options_destroy(previous)
+        }
     }
 
     actual fun setRowCache(rowCache: Cache): DBOptions {

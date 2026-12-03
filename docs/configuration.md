@@ -91,6 +91,44 @@ existing SST files keep their stored filters.
 
 ## Merge operators, compression, and index search
 
+- When loading host OPTIONS on RocksJava, the library rejects persisted merge
+  operators and delimiters that RocksJava would silently omit or change. Use
+  a compatible Native reader for a database with a Kotlin merge operator.
+  The Native `StringAppendOperator` constructors and host OPTIONS loader preserve
+  the legacy Kotlin behavior, including the handling of empty operands. For a new
+  database, use `portableStringAppendOperator(delimiter)` to concatenate value bytes
+  exactly. Cross-platform OPTIONS recovery requires a delimiter the engine can persist
+  losslessly.
+
+- For `MemEnv` and other environments that the bindings cannot inspect, load a
+  fixed OPTIONS generation and configure each column family's callbacks explicitly.
+  The four-argument loaders fail when they cannot inspect the file. Set the same
+  environment on the configuration used to load and on the options used to reopen.
+
+  ```kotlin
+  ConfigOptions().setEnv(env).use { config ->
+      val loaded = OptionsUtil.loadLatestOptions(config, path, env) { family ->
+          if (family.getName().contentEquals(defaultColumnFamily)) {
+              StringAppendOperator(";").use(family.getOptions()::setMergeOperator)
+          }
+      }
+      loaded.use {
+          val handles = mutableListOf<ColumnFamilyHandle>()
+          openRocksDB(it.dbOptions.setEnv(env), path, it.columnFamilyDescriptors, handles).use { db ->
+              try {
+                  // Use the reopened database here.
+              } finally {
+                  handles.forEach { handle -> handle.close() }
+              }
+          }
+      }
+  }
+  ```
+
+  This example restores the default family's original delimiter. Use the original
+  comparator and merge operator for every family that needs one. The loaded
+  bundle owns the options and must outlive the reopened database.
+
 - `Options.setMergeOperator(...)` configures the default column family's merge operator;
   `ColumnFamilyOptions.setMergeOperator(...)` configures an explicit column family. Both also expose
   `setMergeOperatorName(...)` to select an operator by name. Observe the Native ownership rule above
