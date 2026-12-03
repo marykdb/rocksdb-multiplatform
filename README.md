@@ -59,6 +59,10 @@ openRocksDB("path_to_store_on_disk").use { db ->
 
 ## Contributing
 
+Run a cross-linked Native test executable with `sh test/run-native-test.sh path/to/test.kexe`.
+The runner creates a fresh working directory under `${TMPDIR:-/tmp}`. For Linux containers,
+keep that temporary directory on container-local storage so the test databases use the Linux filesystem.
+
 We welcome contributions to the project! If you find a bug or want to suggest a new feature, please submit an issue or
 submit a pull request.
 
