@@ -89,6 +89,49 @@ The same filter can be reused across options. Keep it open until those options a
 have closed. Use `setFilterPolicy(null)` to disable filters for subsequently configured table factories;
 existing SST files keep their stored filters.
 
+## Built-in and legacy comparators
+
+RocksDB stores a comparator name for each column family in the MANIFEST and checks it
+when opening the database. Use the same comparator identity and key order every time
+you open that family.
+
+| Selection | Persisted comparator name | Key order |
+| --- | --- | --- |
+| Implicit default or `setEngineComparator(BuiltinComparator.BYTEWISE_COMPARATOR)` | `leveldb.BytewiseComparator` | Ascending unsigned bytewise |
+| `setEngineComparator(BuiltinComparator.REVERSE_BYTEWISE_COMPARATOR)` | `rocksdb.ReverseBytewiseComparator` | Descending unsigned bytewise |
+| Explicit `maryk.rocksdb.util.BytewiseComparator` | `rocksdb.java.BytewiseComparator` | Ascending unsigned bytewise |
+| Explicit `maryk.rocksdb.util.ReverseBytewiseComparator` | `rocksdb.java.ReverseBytewiseComparator` | Descending unsigned bytewise |
+| Explicit `maryk.rocksdb.util.IntComparator` | `rocksdb.java.IntComparator` | Ascending signed 32-bit integers |
+
+Use `setEngineComparator` on `Options` or `ColumnFamilyOptions` to choose an
+engine comparator on both JVM and Native for a new database. The original
+`setComparator(BuiltinComparator)` overload preserves each platform's existing
+behavior. On JVM it selects the engine comparator. On Native it selects the
+matching `rocksdb.java.*BytewiseComparator` callback. The implicit Native default
+still uses `leveldb.BytewiseComparator`.
+
+When opening a legacy Native database on JVM, explicitly attach
+`BytewiseComparator(null)` or `ReverseBytewiseComparator(null)` from
+`maryk.rocksdb.util` to the affected families. On Native you can keep your
+existing enum configuration or use the same explicit callback. Keep custom
+callbacks alive until the database and options are closed.
+
+Native `OptionsUtil` restores the three utility callbacks from host OPTIONS
+files and rejects an unrecognized comparator name. For application-defined
+comparators, supply the original callback explicitly on the family's options.
+RocksJava can leave an unregistered comparator unresolved when loading OPTIONS.
+Reattach the original callback before opening. RocksDB checks the persisted
+comparator name at open. Give a comparator a new name whenever its ordering
+changes.
+
+Checkpoints and backups retain the original comparator identity. Changing an
+existing identity to an engine name requires rebuilding the affected families
+in a fresh database and validating the copy.
+
+Run `sh test/test-comparator-compatibility.sh macosArm64Test` to verify JVM and Native
+against each other's temporary databases. Pass the corresponding Native test task
+when running on another host.
+
 ## Merge operators, compression, and index search
 
 - When loading host OPTIONS on RocksJava, the library rejects persisted merge

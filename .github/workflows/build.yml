@@ -55,6 +55,10 @@ jobs:
       - name: Run ${{ matrix.display-name }} tests
         run: ./gradlew --stacktrace --info ${{ matrix.gradle-tasks }}
 
+      - name: Verify comparator compatibility between JVM and Native
+        if: matrix.os == 'macos-latest' && contains(matrix.gradle-tasks, 'macosArm64Test')
+        run: sh test/test-comparator-compatibility.sh macosArm64Test --stacktrace
+
   linux-arm64-build:
     name: Linux ARM64 Test Build
     runs-on: ubuntu-latest
