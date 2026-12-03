@@ -7,7 +7,7 @@ actual fun RocksDB.getSortedWalFiles(): List<LogFile> = getSortedWalFiles()
 actual fun RocksDB.approximateSizes(ranges: List<Range>, vararg sizeApproximationFlags: SizeApproximationFlag): LongArray =
     approximateSizes(null, ranges, *sizeApproximationFlags)
 actual fun RocksDB.approximateSizes(columnFamilyHandle: ColumnFamilyHandle?, ranges: List<Range>, vararg sizeApproximationFlags: SizeApproximationFlag): LongArray {
-    require(sizeApproximationFlags.any { it != SizeApproximationFlag.NONE }) { "Select files and/or memtables for size estimation" }
+    require(sizeApproximationFlags.any { it != SizeApproximationFlag.NONE }) { "Select at least one storage type for size estimation" }
     if (ranges.isEmpty()) return LongArray(0)
     return getApproximateSizes(columnFamilyHandle, ranges, *sizeApproximationFlags)
 }

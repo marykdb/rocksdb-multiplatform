@@ -5,5 +5,6 @@ actual enum class IndexType(
 ) {
     kBinarySearch(0),
     kHashSearch(1),
-    kTwoLevelIndexSearch(2);
+    kTwoLevelIndexSearch(2),
+    kBinarySearchWithFirstKey(3);
 }

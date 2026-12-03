@@ -31,6 +31,7 @@ actual fun getCompressionType(libraryName: String?): CompressionType {
 }
 
 actual fun getCompressionType(byteIdentifier: Byte): CompressionType {
+    if (byteIdentifier == 0x7f.toByte()) return CompressionType.DISABLE_COMPRESSION_OPTION
     for (compressionType in CompressionType.entries) {
         if (compressionType.value == byteIdentifier) {
             return compressionType

@@ -74,4 +74,25 @@ class BlockBasedTableConfigTest {
             cache.close()
         }
     }
+
+    @Test
+    fun writesAndReadsAnSstWithTheFirstKeyIndex() {
+        val config = BlockBasedTableConfig()
+            .setBlockSize(256)
+            .setIndexType(IndexType.kBinarySearchWithFirstKey)
+        assertEquals(IndexType.kBinarySearchWithFirstKey, config.indexType())
+        Options().setCreateIfMissing(true).setTableFormatConfig(config).use { options ->
+            openRocksDB(options, createTestDBFolder("first-key-index")).use { db ->
+                repeat(40) { index -> db.put(byteArrayOf(index.toByte()), ByteArray(128) { index.toByte() }) }
+                FlushOptions().setWaitForFlush(true).use { db.flush(it) }
+                val metadata = db.tableProperties().values.single()
+                assertTrue(metadata.numDataBlocks() > 1)
+                val indexType = metadata.userCollectedProperties()["rocksdb.block.based.table.index.type"]
+                assertEquals(3.toChar(), indexType?.firstOrNull())
+                val page = db.scanPage(2, startKey = byteArrayOf(21))
+                assertEquals(listOf(21, 22), page.entries.map { it.key.single().toInt() })
+                assertContentEquals(ByteArray(128) { 21 }, page.entries[0].value)
+            }
+        }
+    }
 }

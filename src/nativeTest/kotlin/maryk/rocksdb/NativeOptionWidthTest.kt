@@ -11,6 +11,19 @@ import kotlin.test.assertFailsWith
 
 class NativeOptionWidthTest {
     @Test
+    fun backgroundThreadOperationsRejectPrioritiesWithoutAPool() {
+        val env = getDefaultEnv()
+        for (priority in listOf(Priority.USER, Priority.TOTAL)) {
+            assertFailsWith<IllegalArgumentException> { env.getBackgroundThreads(priority) }
+            assertFailsWith<IllegalArgumentException> { env.setBackgroundThreads(1, priority) }
+            assertFailsWith<IllegalArgumentException> { env.getThreadPoolQueueLen(priority) }
+            assertFailsWith<IllegalArgumentException> { env.incBackgroundThreadsIfNeeded(1, priority) }
+            assertFailsWith<IllegalArgumentException> { env.lowerThreadPoolIOPriority(priority) }
+            assertFailsWith<IllegalArgumentException> { env.lowerThreadPoolCPUPriority(priority) }
+        }
+    }
+
+    @Test
     fun sizeTOptionBoundariesFollowTheTargetAbi() {
         mutableColumnFamilyOptionsBuilder().use { builder ->
             val fields = listOf(

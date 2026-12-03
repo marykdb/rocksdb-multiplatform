@@ -2459,29 +2459,27 @@ internal constructor(
         require(ranges.size % 2 == 0) { "ranges must be pairs of [from, to]" }
         checkOwningHandle()
         checkOpenColumnFamily(columnFamilyHandle)
+        if (!includeEnd) {
+            throw RocksDBException(Status(
+                StatusCode.NotSupported, StatusSubCode.None,
+                "The Native RocksDB binding only supports inclusive file deletion ranges.",
+            ))
+        }
 
         var i = 0
         while (i < ranges.size) {
             val begin = ranges[i]
             val end = ranges[i + 1]
 
-            // Emulate inclusive end by using an exclusive upper bound of end + 0x00
-            val limit = if (includeEnd) {
-                ByteArray(end.size + 1).also { dst ->
-                    end.copyInto(dst)
-                    dst[end.size] = 0
-                }
-            } else end
-
             wrapWithErrorThrower { error ->
-                usePointers(begin, limit) { beginPointer, limitPointer ->
+                usePointers(begin, end) { beginPointer, limitPointer ->
                     rocksdb_delete_file_in_range_cf(
                         db = native,
                         column_family = columnFamilyHandle.native,
                         start_key = beginPointer,
                         start_key_len = begin.size.asSizeT(),
                         limit_key = limitPointer,
-                        limit_key_len = limit.size.asSizeT(),
+                        limit_key_len = end.size.asSizeT(),
                         errptr = error,
                     )
                 }

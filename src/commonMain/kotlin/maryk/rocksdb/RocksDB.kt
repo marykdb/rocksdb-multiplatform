@@ -1889,9 +1889,9 @@ expect open class RocksDB : RocksObject {
      * Delete files in multiple ranges.
      * Platform implementations may execute the ranges one at a time when the
      * native library does not expose a true multi-range API.
+     * The current Native binding supports inclusive endpoints only.
      *
-     * @param columnFamilyHandle The column family for operation (use the overload without
-     * [columnFamilyHandle] for the default column family).
+     * @param columnFamilyHandle The column family for the operation.
      * @param ranges Pairs of ranges (from1, to1, from2, to2, ...).
      * @param includeEnd Whether ranges should include end.
      *

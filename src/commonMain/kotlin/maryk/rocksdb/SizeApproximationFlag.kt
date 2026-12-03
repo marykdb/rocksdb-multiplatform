@@ -1,12 +1,12 @@
 package maryk.rocksdb
 
 /**
- * Flags for [RocksDB.approximateSizes]
- * that specify whether memtable stats should be included,
- * or file stats approximation or both.
+ * Selects which storage contributes to [RocksDB.approximateSizes].
  */
 expect enum class SizeApproximationFlag {
     NONE,
     INCLUDE_MEMTABLES,
-    INCLUDE_FILES
+    INCLUDE_FILES,
+    /** Include estimated blob-file bytes in proportion to the SST data in the key range. */
+    INCLUDE_BLOB_FILES
 }

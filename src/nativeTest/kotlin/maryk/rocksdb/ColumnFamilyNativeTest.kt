@@ -3,12 +3,44 @@ package maryk.rocksdb
 import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ColumnFamilyNativeTest {
+    @Test
+    fun fileDeletionDoesNotExtendTheInclusiveEndpoint() {
+        val begin = byteArrayOf(0)
+        val end = byteArrayOf(1)
+        val nextKey = byteArrayOf(1, 0)
+        val options = Options().setCreateIfMissing(true)
+            .setDisableAutoCompactions(true).setLevelCompactionDynamicLevelBytes(false)
+        options.use {
+            openRocksDB(options, createTestDBFolder("column-family-file-delete-range")).use { db ->
+                db.getDefaultColumnFamily().use { family ->
+                    db.put(family, nextKey, nextKey)
+                    FlushOptions().setWaitForFlush(true).use { db.flush(it, family) }
+                    val files = db.getLiveFilesMetaData().map { it.fileName() }
+                    CompactionOptions().use { db.compactFiles(it, family, files, 1) }
+                    assertEquals(1, db.getLiveFilesMetaData().single().level())
+
+                    val error = assertFailsWith<RocksDBException> {
+                        db.deleteFilesInRanges(family, listOf(begin, nextKey), includeEnd = false)
+                    }
+                    assertEquals(StatusCode.NotSupported, error.getStatus()?.getCode())
+                    assertContentEquals(nextKey, db.get(family, nextKey))
+
+                    db.deleteFilesInRanges(family, listOf(begin, end), includeEnd = true)
+                    assertContentEquals(nextKey, db.get(family, nextKey))
+                    db.deleteFilesInRanges(family, listOf(begin, nextKey), includeEnd = true)
+                    assertNull(db.get(family, nextKey))
+                }
+            }
+        }
+    }
+
     @Test
     fun databaseOperationsRejectForeignColumnFamilyHandles() {
         val key = byteArrayOf(1)

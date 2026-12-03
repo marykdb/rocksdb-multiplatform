@@ -23,5 +23,8 @@ expect enum class CompactionPriority {
      * and its size is the smallest. It in many cases can optimize write
      * amplification.
      */
-    MinOverlappingRatio;
+    MinOverlappingRatio,
+
+    /** Visit key ranges in order, wrapping around after the end of the level. */
+    RoundRobin;
 }

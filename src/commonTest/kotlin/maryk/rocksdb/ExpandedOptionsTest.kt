@@ -370,6 +370,11 @@ class ExpandedOptionsTest {
 
     @Test
     fun startupTuningPersistsAndSurvivesReopen() {
+        verifyStartupTuning(CompactionPriority.MinOverlappingRatio)
+        verifyStartupTuning(CompactionPriority.RoundRobin)
+    }
+
+    private fun verifyStartupTuning(priority: CompactionPriority) {
         val path = createTestDBFolder("ExpandedOptionsTest_persisted")
         Options().setCreateIfMissing(true)
             .setMaxBackgroundJobs(2).setMaxSubcompactions(2)
@@ -377,7 +382,7 @@ class ExpandedOptionsTest {
             .setMaxOpenFiles(64).setAtomicFlush(true)
             .setTtl(7200).setPeriodicCompactionSeconds(3600)
             .setOptimizeFiltersForHits(true)
-            .setCompactionPriority(CompactionPriority.MinOverlappingRatio).use { options ->
+            .setCompactionPriority(priority).use { options ->
                 openRocksDB(options, path).use { db -> db.put(byteArrayOf(7), byteArrayOf(9)) }
                 ConfigOptions().use { config ->
                     DBOptions().use { loaded ->
@@ -392,7 +397,7 @@ class ExpandedOptionsTest {
                             assertEquals(7200L, family.ttl())
                             assertEquals(3600L, family.periodicCompactionSeconds())
                             assertTrue(family.optimizeFiltersForHits())
-                            assertEquals(CompactionPriority.MinOverlappingRatio, family.compactionPriority())
+                            assertEquals(priority, family.compactionPriority())
                         } finally {
                             descriptors.forEach { it.getOptions().close() }
                         }

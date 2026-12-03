@@ -44,6 +44,31 @@ class DatabaseMaintenanceTest {
     }
 
     @Test
+    fun approximateSizesCanIncludeBlobFiles() {
+        Options().setCreateIfMissing(true).setEnableBlobFiles(true)
+            .setMinBlobSize(16).setBlobCompressionType(CompressionType.NO_COMPRESSION).use { options ->
+                openRocksDB(options, createTestDBFolder("maintenance-blob-sizes")).use { db ->
+                    repeat(32) { index -> db.put(byteArrayOf(1, index.toByte()), ByteArray(4096) { index.toByte() }) }
+                    FlushOptions().setWaitForFlush(true).use { db.flush(it) }
+                    Slice(byteArrayOf(0)).use { start ->
+                        Slice(byteArrayOf(2)).use { end ->
+                            val ranges = listOf(Range(start, end))
+                            val sstOnly = db.approximateSizes(ranges, SizeApproximationFlag.INCLUDE_FILES).single()
+                            val blobsOnly = db.approximateSizes(ranges, SizeApproximationFlag.INCLUDE_BLOB_FILES).single()
+                            val both = db.approximateSizes(
+                                ranges, SizeApproximationFlag.INCLUDE_FILES, SizeApproximationFlag.INCLUDE_BLOB_FILES
+                            ).single()
+                            assertTrue(sstOnly > 0)
+                            assertTrue(blobsOnly > sstOnly)
+                            assertTrue(both > blobsOnly)
+                        }
+                    }
+                    assertContentEquals(ByteArray(4096) { 4 }, db.get(byteArrayOf(1, 4)))
+                }
+            }
+    }
+
+    @Test
     fun compactExplicitFilesAndPropagateErrors() {
         Options().setCreateIfMissing(true).setDisableAutoCompactions(true).use { options ->
             openRocksDB(options, createTestDBFolder("maintenance-compaction")).use { db ->

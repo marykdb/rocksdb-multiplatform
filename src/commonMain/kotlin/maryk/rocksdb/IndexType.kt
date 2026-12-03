@@ -17,5 +17,7 @@ expect enum class IndexType {
     /**
      * A two-level index implementation. Both levels are binary search indexes.
      */
-    kTwoLevelIndexSearch;
+    kTwoLevelIndexSearch,
+    /** Binary search with the first key of each data block stored in the index. */
+    kBinarySearchWithFirstKey;
 }

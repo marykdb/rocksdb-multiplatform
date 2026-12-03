@@ -42,6 +42,8 @@ expect fun getCompressionType(libraryName: String?): CompressionType
 /**
  * Get the CompressionType enumeration value by
  * passing the byte identifier to this method.
+ * The disabled option accepts both the RocksJava identifier (0x7f) and the
+ * native RocksDB identifier (0xff).
  *
  * @param byteIdentifier of CompressionType.
  *
