@@ -4,6 +4,7 @@ import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -30,10 +31,20 @@ class SstFileWriterTest {
                 }
 
                 SstFileReader(options).use { reader ->
+                    ReadOptions().use { readOptions ->
+                        assertFailsWith<IllegalStateException> { reader.newIterator(readOptions) }
+                    }
+                    assertFailsWith<IllegalStateException> { reader.getTableProperties() }
+                    assertFailsWith<IllegalStateException> { reader.verifyChecksum() }
+                    assertFailsWith<RocksDBException> { reader.open("$dbPath/missing.sst") }
+                    assertFailsWith<IllegalStateException> { reader.verifyChecksum() }
+
                     reader.open(sstPath)
                     reader.verifyChecksum()
                     val properties = reader.getTableProperties()
                     assertEquals(3, properties.numEntries())
+                    val closedReadOptions = ReadOptions().also { it.close() }
+                    assertFailsWith<IllegalStateException> { reader.newIterator(closedReadOptions) }
 
                     ReadOptions().use { readOptions ->
                         reader.newIterator(readOptions).use { iterator ->
@@ -45,6 +56,21 @@ class SstFileWriterTest {
                             assertTrue(iterator.isValid())
                             assertContentEquals("b".encodeToByteArray(), iterator.key())
                             assertContentEquals("2".encodeToByteArray(), iterator.value())
+                        }
+                    }
+
+                    assertFailsWith<RocksDBException> { reader.open("$dbPath/missing.sst") }
+                    assertFailsWith<IllegalStateException> { reader.getTableProperties() }
+                    reader.open(sstPath)
+                    reader.verifyChecksum()
+                    ReadOptions().use { readOptions ->
+                        reader.newIterator(readOptions).use { iterator ->
+                            reader.open(sstPath)
+                            assertFailsWith<IllegalStateException> { iterator.seekToFirst() }
+                        }
+                        reader.newIterator(readOptions).use { iterator ->
+                            reader.close()
+                            assertFailsWith<IllegalStateException> { iterator.seekToFirst() }
                         }
                     }
                 }

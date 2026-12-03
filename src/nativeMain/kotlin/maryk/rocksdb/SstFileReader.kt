@@ -18,7 +18,9 @@ actual class SstFileReader actual constructor(
     private val native: CPointer<rocksdb_sstfilereader_t>
     private var ownedComparator: AbstractComparator? = null
     private var retainedReferences: List<Any> = emptyList()
+    private val lifecycleGuard = NativeLifecycleGuard()
     private val borrowedIterators = mutableSetOf<SstFileReaderIterator>()
+    private var fileOpen = false
 
     init {
         options.checkOwningHandle()
@@ -35,50 +37,58 @@ actual class SstFileReader actual constructor(
         }
     }
 
-    actual fun open(filePath: String) {
+    actual fun open(filePath: String) = lifecycleGuard.withLock {
         checkOwningHandle()
+        val nativePath = filePath.checkedNativePath()
         // Opening another file replaces the native table reader that the old
         // iterators borrow. Destroy them before that replacement can happen.
         invalidateBorrowedIterators()
+        fileOpen = false
         wrapWithErrorThrower { error ->
-            rocksdb_sstfilereader_open(native, filePath.checkedNativePath(), error)
+            rocksdb_sstfilereader_open(native, nativePath, error)
         }
+        fileOpen = true
     }
 
-    actual fun newIterator(readOptions: ReadOptions): SstFileReaderIterator {
-        checkOwningHandle()
+    actual fun newIterator(readOptions: ReadOptions): SstFileReaderIterator = lifecycleGuard.withLock {
+        checkFileOpen()
         readOptions.checkOpenForRead()
         val iterator = requireNotNull(rocksdb_sstfilereader_new_iterator(native, readOptions.native)) {
             "Unable to create SST file reader iterator"
         }
-        return SstFileReaderIterator(iterator, this).also { it.dependOnReadOptions(readOptions) }
+        SstFileReaderIterator(iterator, this).also {
+            borrowedIterators += it
+            it.dependOnReadOptions(readOptions)
+        }
     }
 
-    actual fun getTableProperties(): TableProperties {
-        checkOwningHandle()
+    actual fun getTableProperties(): TableProperties = lifecycleGuard.withLock {
+        checkFileOpen()
         val tableProperties = Unit.wrapWithNullErrorThrower { error ->
             rocksdb_sstfilereader_get_table_properties(native, error)
         } ?: throw RocksDBException("Unable to get SST file table properties")
-        return try {
+        try {
             TableProperties(tableProperties)
         } finally {
             rocksdb_tableproperties_destroy(tableProperties)
         }
     }
 
-    actual fun verifyChecksum() {
-        checkOwningHandle()
+    actual fun verifyChecksum() = lifecycleGuard.withLock {
+        checkFileOpen()
         wrapWithErrorThrower { error ->
             rocksdb_sstfilereader_verify_checksum(native, error)
         }
     }
 
-    internal fun unregisterBorrowedIterator(iterator: SstFileReaderIterator) {
-        borrowedIterators.remove(iterator)
+    private fun checkFileOpen() {
+        checkOwningHandle()
+        check(fileOpen) { "Open an SST file before using the reader." }
     }
 
-    internal fun registerBorrowedIterator(iterator: SstFileReaderIterator) {
-        borrowedIterators.add(iterator)
+    internal fun closeIterator(iterator: SstFileReaderIterator) = lifecycleGuard.withLock {
+        borrowedIterators.remove(iterator)
+        iterator.invalidateFromOwner()
     }
 
     private fun invalidateBorrowedIterators() {
@@ -88,7 +98,7 @@ actual class SstFileReader actual constructor(
         iterators.forEach { it.invalidateFromOwner() }
     }
 
-    override fun close() {
+    override fun close() = lifecycleGuard.withLock {
         if (tryClose()) {
             invalidateBorrowedIterators()
             rocksdb_sstfilereader_destroy(native)

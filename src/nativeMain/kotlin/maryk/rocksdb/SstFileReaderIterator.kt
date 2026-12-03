@@ -17,11 +17,9 @@ import rocksdb.rocksdb_iter_value
 
 actual class SstFileReaderIterator internal constructor(
     native: CPointer<rocksdb_iterator_t>,
-    private var readerOwner: SstFileReader?,
+    reader: SstFileReader,
 ) : AbstractRocksIterator<SstFileReader>(native) {
-    init {
-        readerOwner?.registerBorrowedIterator(this)
-    }
+    private var readerOwner: SstFileReader? = reader
 
     actual fun key(): ByteArray = memScoped {
         check(isValid()) { "Iterator is not valid." }
@@ -50,14 +48,11 @@ actual class SstFileReaderIterator internal constructor(
     }
 
     override fun close() {
-        val owner = readerOwner
-        readerOwner = null
-        owner?.unregisterBorrowedIterator(this)
-        super.close()
+        readerOwner?.closeIterator(this)
     }
 
     internal fun invalidateFromOwner() {
-        readerOwner = null
         super.close()
+        readerOwner = null
     }
 }
