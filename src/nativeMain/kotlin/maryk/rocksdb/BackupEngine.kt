@@ -34,6 +34,8 @@ import rocksdb.rocksdb_backup_engine_purge_old_backups
 import rocksdb.rocksdb_backup_engine_restore_db_from_backup
 import rocksdb.rocksdb_backup_engine_restore_db_from_latest_backup
 
+private const val MAX_BACKUP_METADATA_BYTES = 1024 * 1024
+
 @OptIn(UnsafeNumber::class)
 actual class BackupEngine
 internal constructor(
@@ -73,7 +75,9 @@ internal constructor(
                 rocksdb.rocksdb_create_backup_options_set_flush_before_backup(options, flushBeforeBackup)
                 memScoped {
                     val backupId = alloc<UIntVar>()
-                    val bytes = metadata.encodeToByteArray()
+                    val modified = metadata.encodeModifiedUtf8()
+                    // Preserve existing Native payloads when the RocksJava encoding exceeds the engine limit.
+                    val bytes = if (modified.size <= MAX_BACKUP_METADATA_BYTES) modified else metadata.encodeToByteArray()
                     bytes.usePointer { pointer ->
                         rocksdb.rocksdb_backup_engine_create_new_backup_with_metadata(
                             native, db.native, options, pointer, bytes.size.asSizeT(), backupId.ptr, error
@@ -98,13 +102,15 @@ internal constructor(
                 for (i in 0 until count) {
                     memScoped {
                         val length = alloc<size_tVar>()
-                        val appMetaData = rocksdb.rocksdb_backup_engine_info_app_metadata_with_length(info, i, length.ptr)
+                        val metadata = rocksdb.rocksdb_backup_engine_info_app_metadata_with_length(info, i, length.ptr)
+                            ?.readBytes(sizeTToInt(length.value, "backup metadata size"))
+                            ?.decodeUtf8OrModifiedUtf8()
                         this@buildList += BackupInfo(
                             backupId = rocksdb_backup_engine_info_backup_id(info, i).toCheckedInt("backup id"),
                             timestamp = rocksdb_backup_engine_info_timestamp(info, i),
                             size = rocksdb_backup_engine_info_size(info, i).toCheckedLong("backup size"),
                             numberFiles = rocksdb_backup_engine_info_number_files(info, i).toCheckedInt("backup file count"),
-                            appMetadata = appMetaData?.readBytes(sizeTToInt(length.value, "backup metadata size"))?.decodeToString(),
+                            appMetadata = metadata,
                         )
                     }
                 }

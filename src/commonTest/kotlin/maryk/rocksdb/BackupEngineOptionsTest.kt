@@ -3,10 +3,12 @@ package maryk.rocksdb
 import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import maryk.createFolder
+import maryk.doesFolderExist
 import maryk.rocksdb.util.createTestDBFolder
 
 class BackupEngineOptionsTest {
@@ -29,12 +31,30 @@ class BackupEngineOptionsTest {
     }
 
     @Test
+    fun emptyBackupDirectoryIsRejected() {
+        assertFailsWith<IllegalArgumentException> { BackupEngineOptions("").close() }
+    }
+
+    @Test
     fun backupEnvRoundTrip() {
         val path = newBackupDir("env")
         val env = getDefaultEnv()
         BackupEngineOptions(path).use { options ->
             options.setBackupEnv(env)
             assertSame(env, options.backupEnv())
+        }
+    }
+
+    @Test
+    fun shareFilesWithChecksumControlsTheBackupDirectoryLayout() {
+        for (useChecksum in listOf(false, true)) {
+            val path = newBackupDir("checksum-layout-$useChecksum")
+            BackupEngineOptions(path).setShareTableFiles(true).setShareFilesWithChecksum(useChecksum).use { options ->
+                openBackupEngine(getDefaultEnv(), options).use {
+                    assertEquals(useChecksum, doesFolderExist("$path/shared_checksum"))
+                    assertEquals(!useChecksum, doesFolderExist("$path/shared"))
+                }
+            }
         }
     }
 

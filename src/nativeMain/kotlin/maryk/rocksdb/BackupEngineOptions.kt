@@ -16,7 +16,7 @@ import rocksdb.rocksdb_backup_engine_options_get_callback_trigger_interval_size
 import rocksdb.rocksdb_backup_engine_options_get_destroy_old_data
 import rocksdb.rocksdb_backup_engine_options_get_max_background_operations
 import rocksdb.rocksdb_backup_engine_options_get_restore_rate_limit
-import rocksdb.rocksdb_backup_engine_options_get_share_files_with_checksum_naming
+import rocksdb.rocksdb_backup_engine_options_get_share_files_with_checksum
 import rocksdb.rocksdb_backup_engine_options_get_share_table_files
 import rocksdb.rocksdb_backup_engine_options_get_sync
 import rocksdb.rocksdb_backup_engine_options_set_backup_log_files
@@ -28,7 +28,7 @@ import rocksdb.rocksdb_backup_engine_options_set_env
 import rocksdb.rocksdb_backup_engine_options_set_max_background_operations
 import rocksdb.rocksdb_backup_engine_options_set_restore_rate_limit
 import rocksdb.rocksdb_backup_engine_options_set_restore_rate_limiter
-import rocksdb.rocksdb_backup_engine_options_set_share_files_with_checksum_naming
+import rocksdb.rocksdb_backup_engine_options_set_share_files_with_checksum
 import rocksdb.rocksdb_backup_engine_options_set_share_table_files
 import rocksdb.rocksdb_backup_engine_options_set_sync
 
@@ -42,6 +42,7 @@ actual constructor(path: String)
     private var restoreRateLimiterRef: RateLimiter? = null
 
     init {
+        require(path.isNotEmpty()) { "Backup directory must not be empty" }
         path.checkedNativePath()
         // Retain the previous trailing-slash normalization, but never turn a
         // filesystem root into an empty path or a drive-relative Windows path.
@@ -178,16 +179,16 @@ actual constructor(path: String)
         shareFilesWithChecksum: Boolean,
     ): BackupEngineOptions {
         checkOwningHandle()
-        rocksdb_backup_engine_options_set_share_files_with_checksum_naming(
+        rocksdb_backup_engine_options_set_share_files_with_checksum(
             native,
-            if (shareFilesWithChecksum) 1 else 0,
+            shareFilesWithChecksum.toUByte(),
         )
         return this
     }
 
     actual fun shareFilesWithChecksum(): Boolean {
         checkOwningHandle()
-        return rocksdb_backup_engine_options_get_share_files_with_checksum_naming(native) != 0
+        return rocksdb_backup_engine_options_get_share_files_with_checksum(native) != 0.toUByte()
     }
 
     actual fun setMaxBackgroundOperations(
