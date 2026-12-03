@@ -264,8 +264,7 @@ actual class Options private constructor(val native: CPointer<rocksdb_options_t>
 
     actual fun setMergeOperator(mergeOperator: MergeOperator): Options {
         checkOwningHandle()
-        mergeOperator.transferOwnershipToNative()
-        rocksdb.rocksdb_options_set_merge_operator(native, mergeOperator.native)
+        mergeOperator.installOn(native)
         return this
     }
 

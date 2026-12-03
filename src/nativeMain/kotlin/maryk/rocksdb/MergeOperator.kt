@@ -3,6 +3,7 @@
 package maryk.rocksdb
 
 import cnames.structs.rocksdb_mergeoperator_t
+import cnames.structs.rocksdb_options_t
 import kotlinx.cinterop.*
 import maryk.asSizeT
 import maryk.sizeTToInt
@@ -20,13 +21,16 @@ private val fallbackMergeOperatorName: CPointer<ByteVar> = run {
     }
     mem
 }
+private val failedMergeResult = nativeHeap.allocArray<ByteVar>(1)
 
 /**
  * Base (actual) merge operator implementation.
  *
  * This implementation now uses a persistent pinned name similar to AbstractComparator.
  */
-actual abstract class MergeOperator : RocksObject() {
+actual abstract class MergeOperator internal constructor(deferAllocation: Boolean) : RocksObject() {
+    constructor() : this(false)
+
     // Allocate and persist the operator's name on the native heap.
     private val pinnedName = AtomicReference<CPointer<ByteVar>?>(null)
 
@@ -51,13 +55,11 @@ actual abstract class MergeOperator : RocksObject() {
         }
     }
 
-    val native: CPointer<rocksdb_mergeoperator_t>
-
-    init {
+    private val nativeRef = lazy {
         // Create a stable reference to this instance so that C callbacks can find it.
         val stableRef = StableRef.create(this)
         try {
-            native = rocksdb.rocksdb_mergeoperator_create(
+            rocksdb.rocksdb_mergeoperator_create(
                 state = stableRef.asCPointer(),
                 destructor = staticCFunction(::mergeOperatorDestructor),
                 full_merge = staticCFunction(::fullMergeCallback),
@@ -71,17 +73,28 @@ actual abstract class MergeOperator : RocksObject() {
         }
     }
 
-    // Override close() to free our pinned name and destroy the native object.
+    val native: CPointer<rocksdb_mergeoperator_t>
+        get() {
+            if (!nativeRef.isInitialized()) checkOwningHandle()
+            return nativeRef.value
+        }
+
+    init {
+        if (!deferAllocation) nativeRef.value
+    }
+
     override fun close() {
         if (tryClose()) {
-            // Destroy the native merge operator. Adjust this function call if needed.
-            rocksdb.rocksdb_mergeoperator_destroy(native)
+            if (nativeRef.isInitialized()) rocksdb.rocksdb_mergeoperator_destroy(native)
             super.close()
         }
     }
 
-    internal fun transferOwnershipToNative() {
+    internal fun transferOwnershipToNative(): CPointer<rocksdb_mergeoperator_t> {
+        checkOwningHandle()
+        val handle = native
         check(disownHandle()) { "MergeOperator is already closed or registered." }
+        return handle
     }
 
     internal fun destroyFromNative() {
@@ -155,6 +168,14 @@ actual abstract class MergeOperator : RocksObject() {
         if (value != null) {
             nativeHeap.free(value)
         }
+    }
+}
+
+internal fun MergeOperator.installOn(options: CPointer<rocksdb_options_t>) {
+    if (this is StringAppendOperator) {
+        installAppendOperator(options)
+    } else {
+        rocksdb.rocksdb_options_set_merge_operator(options, transferOwnershipToNative())
     }
 }
 
@@ -261,7 +282,8 @@ private fun failedMergeValue(
 ): CPointer<ByteVarOf<Byte>> {
     success?.pointed?.value = 0u
     newValueLength?.pointed?.value = 0.asSizeT()
-    return nativeHeap.allocArray<ByteVar>(1)
+    // The C adapter copies the result even on failure, so return a valid empty buffer.
+    return failedMergeResult
 }
 
 internal fun copyMergeResult(
@@ -273,16 +295,6 @@ internal fun copyMergeResult(
     val result = nativeHeap.allocArray<ByteVar>(if (lengthInt == 0) 1 else lengthInt)
     if (lengthInt > 0) {
         memcpy(result, source, length)
-    }
-    return result
-}
-
-internal fun ByteArray.copyToMergeResult(): CPointer<ByteVar> {
-    val result = nativeHeap.allocArray<ByteVar>(if (isEmpty()) 1 else size)
-    if (isNotEmpty()) {
-        usePinned { pinned ->
-            memcpy(result, pinned.addressOf(0), size.asSizeT())
-        }
     }
     return result
 }
@@ -302,6 +314,7 @@ private fun deleteValueCallback(
     value: CPointer<ByteVarOf<Byte>>?,
     valueLen: size_t
 ) {
+    if (value == failedMergeResult) return
     try {
         state?.asStableRef<MergeOperator>()?.get()?.deleteValue(value, valueLen)
     } catch (_: Throwable) {

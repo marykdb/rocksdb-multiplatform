@@ -237,8 +237,7 @@ actual class ColumnFamilyOptions private constructor(
 
     actual fun setMergeOperator(mergeOperator: MergeOperator): ColumnFamilyOptions {
         checkOwningHandle()
-        mergeOperator.transferOwnershipToNative()
-        rocksdb.rocksdb_options_set_merge_operator(native, mergeOperator.native)
+        mergeOperator.installOn(native)
         return this
     }
 

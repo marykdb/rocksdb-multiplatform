@@ -25,6 +25,81 @@ class SharedOptionsConfigurationTest {
         }
     }
 
+    @Test
+    fun stringAppendOperatorCanBeSharedAcrossOptions() {
+        for ((index, delimiter) in listOf("|", ";").withIndex()) {
+            Options().setCreateIfMissing(true).use { first ->
+                Options().setCreateIfMissing(true).use { second ->
+                    StringAppendOperator(delimiter).use { operator ->
+                        first.setMergeOperator(operator)
+                        second.setMergeOperator(operator)
+                    }
+                    exerciseMerge(first, "shared_first_$index", "first${delimiter}second")
+                    exerciseMerge(second, "shared_second_$index", "first${delimiter}second")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun stringAppendPreservesBinaryValuesAndEmptyOperands() {
+        val path = createTestDBFolder("SharedOptionsConfigurationTest_binary_append")
+        val withBase = byteArrayOf(1)
+        val withoutBase = byteArrayOf(2)
+        val binary = byteArrayOf(-1, 0, -2)
+        val separator = "||".encodeToByteArray()
+        val expectedWithBase = separator + binary + separator + separator + binary
+        val expectedWithoutBase = separator + binary
+        portableStringAppendOperator("||").use { append ->
+            Options().setCreateIfMissing(true).setMergeOperator(append).use { options ->
+                openRocksDB(options, path).use { db ->
+                    db.put(withBase, byteArrayOf())
+                    db.merge(withBase, binary)
+                    db.merge(withBase, byteArrayOf())
+                    db.merge(withBase, binary)
+                    db.merge(withoutBase, byteArrayOf())
+                    db.merge(withoutBase, binary)
+                    assertContentEquals(expectedWithBase, db[withBase])
+                    assertContentEquals(expectedWithoutBase, db[withoutBase])
+
+                    FlushOptions().setWaitForFlush(true).use { db.flush(it) }
+                    db.compactRange()
+                }
+                openRocksDB(options, path).use { db ->
+                    assertContentEquals(expectedWithBase, db[withBase])
+                    assertContentEquals(expectedWithoutBase, db[withoutBase])
+                }
+            }
+        }
+    }
+
+    @Test
+    fun stringAppendUsesTheSameDelimiterBytesAcrossPlatforms() {
+        val bmp = byteArrayOf(0xc3.toByte(), 0xa9.toByte())
+        val supplementary = byteArrayOf(0xed.toByte(), 0xa0.toByte(), 0xbd.toByte(), 0xed.toByte(), 0xb9.toByte(), 0x82.toByte())
+        val nul = byteArrayOf(0xc0.toByte(), 0x80.toByte())
+        val cases = listOf(
+            { portableStringAppendOperator("|") } to byteArrayOf(124),
+            { portableStringAppendOperator("é") } to bmp,
+            { portableStringAppendOperator("🙂") } to supplementary,
+            { portableStringAppendOperator("\u0000") } to nul,
+        )
+        for ((index, case) in cases.withIndex()) {
+            val (createOperator, delimiter) = case
+            val path = createTestDBFolder("SharedOptionsConfigurationTest_delimiter_$index")
+            createOperator().use { operator ->
+                Options().setCreateIfMissing(true).setMergeOperator(operator).use { options ->
+                    openRocksDB(options, path).use { db ->
+                        val key = byteArrayOf(1)
+                        db.put(key, byteArrayOf(65))
+                        db.merge(key, byteArrayOf(66))
+                        assertContentEquals(byteArrayOf(65) + delimiter + byteArrayOf(66), db[key])
+                    }
+                }
+            }
+        }
+    }
+
     private fun exerciseMerge(options: Options, suffix: String, expected: String) {
         val path = createTestDBFolder("SharedOptionsConfigurationTest_merge_$suffix")
         val key = "key".encodeToByteArray()
