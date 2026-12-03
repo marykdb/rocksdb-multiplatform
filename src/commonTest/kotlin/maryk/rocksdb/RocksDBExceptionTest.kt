@@ -2,11 +2,25 @@ package maryk.rocksdb
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.test.fail
 
 class RocksDBExceptionTest {
+    @Test
+    fun statusesCompareByCodeSubcodeAndState() {
+        val status = Status(StatusCode.TimedOut, StatusSubCode.LockTimeout, "waiting")
+        val equivalent = Status(StatusCode.TimedOut, StatusSubCode.LockTimeout, "waiting")
+        assertEquals(status, equivalent)
+        assertTrue(equivalent in hashSetOf(status))
+        assertNotEquals(status, Status(StatusCode.Aborted, StatusSubCode.LockTimeout, "waiting"))
+        assertNotEquals(status, Status(StatusCode.TimedOut, null, "waiting"))
+        assertNotEquals(status, Status(StatusCode.TimedOut, StatusSubCode.LockTimeout, null))
+        assertNotEquals(Status(StatusCode.Ok, null, null), Status(StatusCode.Ok, StatusSubCode.None, null))
+    }
+
     @Test
     fun exception() {
         try {

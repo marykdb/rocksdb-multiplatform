@@ -56,6 +56,55 @@ class RocksDBTest {
     }
 
     @Test
+    fun numericPropertiesPreserveUnsignedValues() {
+        openRocksDB(createTestFolder()).use { db ->
+            db.getDefaultColumnFamily().use { family ->
+                val property = "rocksdb.min-obsolete-sst-number-to-keep"
+                assertEquals(ULong.MAX_VALUE, db.getLongProperty(property).toULong())
+                assertEquals(ULong.MAX_VALUE, db.getLongProperty(family, property).toULong())
+            }
+        }
+    }
+
+    @Test
+    fun missingMapAndNumericPropertiesReportNotFound() {
+        openRocksDB(createTestFolder()).use { db ->
+            db.getDefaultColumnFamily().use { family ->
+                val property = "rocksdb.unknown-property"
+                val errors = listOf(
+                    assertFailsWith<RocksDBException> { db.getMapProperty(property) },
+                    assertFailsWith<RocksDBException> { db.getMapProperty(family, property) },
+                    assertFailsWith<RocksDBException> { db.getLongProperty(property) },
+                    assertFailsWith<RocksDBException> { db.getLongProperty(family, property) },
+                )
+                errors.forEach { assertEquals(StatusCode.NotFound, it.getStatus()?.getCode()) }
+                assertTrue(db.getMapProperty("rocksdb.cfstats").isNotEmpty())
+                assertTrue(db.getMapProperty(family, "rocksdb.cfstats").isNotEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun propertyLookupsDoNotTruncateNamesAtNul() {
+        openRocksDB(createTestFolder()).use { db ->
+            db.getDefaultColumnFamily().use { family ->
+                val stringName = "rocksdb.stats\u0000suffix"
+                val mapName = "rocksdb.cfstats\u0000suffix"
+                val longName = "rocksdb.estimate-num-keys\u0000suffix"
+                val errors = listOf(
+                    assertFailsWith<RocksDBException> { db.getProperty(stringName) },
+                    assertFailsWith<RocksDBException> { db.getProperty(family, stringName) },
+                    assertFailsWith<RocksDBException> { db.getMapProperty(mapName) },
+                    assertFailsWith<RocksDBException> { db.getMapProperty(family, mapName) },
+                    assertFailsWith<RocksDBException> { db.getLongProperty(longName) },
+                    assertFailsWith<RocksDBException> { db.getLongProperty(family, longName) },
+                )
+                errors.forEach { assertEquals(StatusCode.NotFound, it.getStatus()?.getCode()) }
+            }
+        }
+    }
+
+    @Test
     fun openAsSecondary() {
         val dbPath = createTestFolder()
         val secondaryPath = "${dbPath}_secondary"
@@ -351,6 +400,23 @@ class RocksDBTest {
                 getResult = db.get(rOpt, "key2".encodeToByteArray(), outValue)
                 assertNotEquals(rocksDBNotFound, getResult)
                 assertContentEquals(outValue, "12345".encodeToByteArray())
+            }
+        }
+    }
+
+    @Test
+    fun segmentedGetChecksDestinationBoundsForMissingKeys() {
+        openRocksDB(createTestFolder()).use { db ->
+            ReadOptions().use { reads ->
+                db.getDefaultColumnFamily().use { family ->
+                    val missing = "missing".encodeToByteArray()
+                    val value = ByteArray(1)
+                    assertFailsWith<IndexOutOfBoundsException> { db.get(missing, 0, missing.size, value, 1, 1) }
+                    assertFailsWith<IndexOutOfBoundsException> { db.get(reads, missing, 0, missing.size, value, -1, 1) }
+                    assertFailsWith<IndexOutOfBoundsException> { db.get(family, missing, 0, missing.size, value, 0, -1) }
+                    assertFailsWith<IndexOutOfBoundsException> { db.get(family, reads, missing, 0, missing.size, value, 0, 2) }
+                    assertEquals(rocksDBNotFound, db.get(family, reads, missing, 0, missing.size, value, 1, 0))
+                }
             }
         }
     }

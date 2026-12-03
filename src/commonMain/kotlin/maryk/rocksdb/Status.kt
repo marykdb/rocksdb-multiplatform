@@ -2,6 +2,7 @@ package maryk.rocksdb
 
 /**
  * Represents the status returned by a function call in RocksDB.
+ * Status values are equal when their code, subcode and state are equal.
  *
  * Currently only used with {@link RocksDBException} when the
  * status is not {@link Code#Ok}

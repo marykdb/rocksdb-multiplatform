@@ -148,10 +148,14 @@ private fun CPointer<rocksdb_pinnableslice_t>.toByteArray(): ByteArray = memScop
     }
 }
 
-private fun CPointer<rocksdb_pinnableslice_t>.copyTo(value: ByteArray, offset: Int = 0, maxLength: Int = value.size): Int = memScoped {
-    if (offset < 0 || maxLength < 0 || offset > value.size - maxLength) {
-        throw IndexOutOfBoundsException("offset=$offset, length=$maxLength, array size=${value.size}")
+private fun ByteArray.checkOutputBounds(offset: Int, maxLength: Int) {
+    val arraySize = size
+    if (offset < 0 || maxLength < 0 || offset > arraySize - maxLength) {
+        throw IndexOutOfBoundsException("offset=$offset, length=$maxLength, array size=$arraySize")
     }
+}
+
+private fun CPointer<rocksdb_pinnableslice_t>.copyTo(value: ByteArray, offset: Int = 0, maxLength: Int = value.size): Int = memScoped {
     val valueLength = alloc<size_tVar>()
     val pointer = rocksdb_pinnableslice_value(this@copyTo, valueLength.ptr)
     val length = sizeTToInt(valueLength.value, "RocksDB value")
@@ -170,23 +174,31 @@ private fun CPointer<rocksdb_pinnableslice_t>.copyTo(value: ByteArray, offset: I
 private fun Holder<ByteArray>?.setKeyMayExistValue(
     valueFound: UByte,
     value: CPointer<ByteVar>?,
-    valueLength: size_t,
+    valueLength: size_tVar,
 ) {
     this ?: return
     if (!valueFound.toBoolean()) {
         setValue(null)
         return
     }
+    val length = valueLength.value
     setValue(
-        if (valueLength == 0.asSizeT()) {
+        if (length == 0.asSizeT()) {
             ByteArray(0)
         } else {
             requireNotNull(value) {
-                "RocksDB reported a key-may-exist value with $valueLength bytes but returned null."
-            }.toByteArray(valueLength)
+                "RocksDB reported a key-may-exist value with $length bytes but returned null."
+            }.toByteArray(length)
         }
     )
 }
+
+private fun checkPropertyName(property: String) {
+    if ('\u0000' in property) throw unknownProperty(property)
+}
+
+private fun unknownProperty(property: String) =
+    RocksDBException(Status(StatusCode.NotFound, StatusSubCode.None, "Unknown RocksDB property: $property"))
 
 private inline fun <T> usePinnedKeys(
     keys: List<ByteArray>,
@@ -1121,20 +1133,7 @@ internal constructor(
         value: ByteArray,
         vOffset: Int,
         vLen: Int
-    ): Int {
-        checkOpenForRead()
-        memScoped {
-            return wrapWithNullErrorThrower { error ->
-                rocksdb_get_pinned(
-                    native,
-                    defaultReadOptions.native,
-                    byteArrayToCPointer(key, offset, len),
-                    len.asSizeT(),
-                    error
-                )?.usePinnedSlice { it.copyTo(value, vOffset, vLen) }
-            } ?: rocksDBNotFound
-        }
-    }
+    ): Int = get(defaultReadOptions, key, offset, len, value, vOffset, vLen)
 
     actual fun get(
         columnFamilyHandle: ColumnFamilyHandle,
@@ -1172,6 +1171,7 @@ internal constructor(
         vLen: Int
     ): Int {
         checkOpenForRead(opt)
+        value.checkOutputBounds(vOffset, vLen)
         memScoped {
             return wrapWithNullErrorThrower { error ->
                 rocksdb_get_pinned(
@@ -1219,6 +1219,7 @@ internal constructor(
     ): Int {
         checkOpenForRead(opt)
         checkOpenColumnFamily(columnFamilyHandle)
+        value.checkOutputBounds(vOffset, vLen)
         memScoped {
             return wrapWithNullErrorThrower { error ->
                 rocksdb_get_pinned_cf(
@@ -1487,7 +1488,7 @@ internal constructor(
                 )
             }
             try {
-                valueHolder.setKeyMayExistValue(valueFound.value, value.value, valueLength.value)
+                valueHolder.setKeyMayExistValue(valueFound.value, value.value, valueLength)
                 return mayExist.toBoolean()
             } finally {
                 value.value?.let { rocksdb_free(it) }
@@ -1520,7 +1521,7 @@ internal constructor(
                 valueFound.ptr,
             )
             try {
-                valueHolder.setKeyMayExistValue(valueFound.value, value.value, valueLength.value)
+                valueHolder.setKeyMayExistValue(valueFound.value, value.value, valueLength)
                 return mayExist.toBoolean()
             } finally {
                 value.value?.let { rocksdb_free(it) }
@@ -1556,7 +1557,7 @@ internal constructor(
                 )
             }
             try {
-                valueHolder.setKeyMayExistValue(valueFound.value, value.value, valueLength.value)
+                valueHolder.setKeyMayExistValue(valueFound.value, value.value, valueLength)
                 return mayExist > 0uL
             } finally {
                 value.value?.let { rocksdb_free(it) }
@@ -1592,7 +1593,7 @@ internal constructor(
                 valueFound.ptr,
             )
             try {
-                valueHolder.setKeyMayExistValue(valueFound.value, value.value, valueLength.value)
+                valueHolder.setKeyMayExistValue(valueFound.value, value.value, valueLength)
                 return mayExist > 0uL
             } finally {
                 value.value?.let { rocksdb_free(it) }
@@ -1717,6 +1718,7 @@ internal constructor(
     ): String? {
         checkOwningHandle()
         checkOpenColumnFamily(columnFamilyHandle)
+        checkPropertyName(property)
         return rocksdb.rocksdb_property_value_cf(native, columnFamilyHandle.native, property)?.let { value ->
             try {
                 value.toKString()
@@ -1727,7 +1729,8 @@ internal constructor(
     }
 
     actual fun getProperty(property: String): String? {
-        checkOwningHandle()
+        checkOpenHandle()
+        checkPropertyName(property)
         return rocksdb.rocksdb_property_value(native, property)?.let { value ->
             try {
                 value.toKString()
@@ -1739,6 +1742,7 @@ internal constructor(
 
     actual fun getMapProperty(property: String): Map<String, String> {
         checkOwningHandle()
+        checkPropertyName(property)
         memScoped {
             val numEntriesPtr = alloc<size_tVar>()
             numEntriesPtr.value = 0.asSizeT()
@@ -1750,7 +1754,7 @@ internal constructor(
                 property,
                 numEntriesPtr.ptr,
                 entrySizesPtr.ptr,
-            ) ?: return emptyMap()
+            ) ?: throw unknownProperty(property)
 
             val entrySizes = entrySizesPtr.value ?: run {
                 releaseInvalidPropertyMapEntries(mapInArray, numEntriesPtr.value)
@@ -1791,6 +1795,7 @@ internal constructor(
     ): Map<String, String> {
         checkOwningHandle()
         checkOpenColumnFamily(columnFamilyHandle)
+        checkPropertyName(property)
         memScoped {
             val numEntriesPtr = alloc<size_tVar>()
             numEntriesPtr.value = 0.asSizeT()
@@ -1803,7 +1808,7 @@ internal constructor(
                 property,
                 numEntriesPtr.ptr,
                 entrySizesPtr.ptr,
-            ) ?: return emptyMap()
+            ) ?: throw unknownProperty(property)
 
             val entrySizes = entrySizesPtr.value ?: run {
                 releaseInvalidPropertyMapEntries(entriesPtr, numEntriesPtr.value)
@@ -1837,7 +1842,8 @@ internal constructor(
     }
 
     actual fun getLongProperty(property: String): Long {
-        checkOwningHandle()
+        checkOpenHandle()
+        checkPropertyName(property)
         memScoped {
             val outValue = alloc<uint64_tVar>()
             val result = rocksdb_property_int(
@@ -1846,9 +1852,9 @@ internal constructor(
                 outValue.ptr,
             )
             if (result != 0) {
-                throw RocksDBException("Unknown RocksDB property: $property")
+                throw unknownProperty(property)
             }
-            return outValue.value.toCheckedLong("RocksDB property $property")
+            return outValue.value.toLong()
         }
     }
 
@@ -1858,6 +1864,7 @@ internal constructor(
     ): Long {
         checkOwningHandle()
         checkOpenColumnFamily(columnFamilyHandle)
+        checkPropertyName(property)
         memScoped {
             val outValue = alloc<uint64_tVar>()
             val result = rocksdb_property_int_cf(
@@ -1867,9 +1874,9 @@ internal constructor(
                 outValue.ptr,
             )
             if (result != 0) {
-                throw RocksDBException("Unknown RocksDB property: $property")
+                throw unknownProperty(property)
             }
-            return outValue.value.toCheckedLong("RocksDB column-family property $property")
+            return outValue.value.toLong()
         }
     }
 

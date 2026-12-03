@@ -19,6 +19,15 @@ actual class Status actual constructor(
         code.name + if (subCode != null && subCode != None) {
             "(${subCode.name})"
         } else ""
+
+    override fun equals(other: Any?): Boolean =
+        other is Status && code == other.code && subCode == other.subCode && state == other.state
+
+    override fun hashCode(): Int {
+        var result = code.hashCode()
+        result = 31 * result + subCode.hashCode()
+        return 31 * result + state.hashCode()
+    }
 }
 
 actual enum class StatusCode(
