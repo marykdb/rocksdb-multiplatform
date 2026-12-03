@@ -1,5 +1,6 @@
 package maryk.rocksdb
 
+import maryk.rocksdb.util.ReverseBytewiseComparator
 import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
 import kotlin.test.assertFailsWith
@@ -9,6 +10,86 @@ import kotlin.test.assertEquals
 class WriteBatchWithIndexNativeTest {
     init {
         loadRocksDBLibrary()
+    }
+
+    @Test
+    fun standaloneIndexKeepsItsColumnFamilyComparatorAfterDatabaseClose() {
+        val path = createTestDBFolder("WriteBatchWithIndexNativeTest_index_comparator")
+        val comparator = ReverseBytewiseComparator(null)
+        WriteBatchWithIndex().use { batch ->
+            val savedIterator = openRocksDB(path).use { db ->
+                ColumnFamilyOptions().setComparator(comparator).use { familyOptions ->
+                    val descriptor = ColumnFamilyDescriptor("reverse".encodeToByteArray(), familyOptions)
+                    db.createColumnFamily(descriptor).use { family ->
+                        batch.put(family, "a".encodeToByteArray(), byteArrayOf(1))
+                        batch.put(family, "c".encodeToByteArray(), byteArrayOf(3))
+                        batch.newIterator(family)
+                    }
+                }
+            }
+
+            savedIterator.use { iterator ->
+                iterator.seek("b".encodeToByteArray())
+                iterator.entry().use { entry ->
+                    assertEquals("a", entry.getKey().toString())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun indexedBatchRetainsTheDefaultComparatorFromAnOptimisticBaseView() {
+        val path = createTestDBFolder("WriteBatchWithIndexNativeTest_base_comparator")
+        WriteBatchWithIndex().use { batch ->
+            Options().setCreateIfMissing(true).setComparator(ReverseBytewiseComparator(null)).use { options ->
+                openOptimisticTransactionDB(options, path).use { db ->
+                    db.getBaseDB().use { base ->
+                        base.getDefaultColumnFamily().use { family ->
+                            batch.put(family, "a".encodeToByteArray(), byteArrayOf(1))
+                            batch.put(family, "c".encodeToByteArray(), byteArrayOf(3))
+                        }
+                    }
+                }
+            }
+
+            batch.newIterator().use { iterator ->
+                iterator.seek("b".encodeToByteArray())
+                iterator.entry().use { entry ->
+                    assertEquals("a", entry.getKey().toString())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun closingAnExplicitFamilyInvalidatesItsNestedMergedIterator() {
+        val path = createTestDBFolder("WriteBatchWithIndexNativeTest_family_owner")
+        val handles = mutableListOf<ColumnFamilyHandle>()
+        DBOptions().setCreateIfMissing(true).use { dbOptions ->
+            ColumnFamilyOptions().setMergeOperatorName("stringappend").use { familyOptions ->
+                val descriptors = listOf(ColumnFamilyDescriptor(defaultColumnFamily, familyOptions))
+                openRocksDB(dbOptions, path, descriptors, handles).use { db ->
+                    handles.single().use { family ->
+                        val key = "a".encodeToByteArray()
+                        db.put(family, key, "base".encodeToByteArray())
+                        WriteBatchWithIndex(true).use { inner ->
+                            WriteBatchWithIndex(true).use { outer ->
+                                inner.merge(family, key, "delta".encodeToByteArray())
+                                val base = inner.newIteratorWithBase(family, db.newIterator(family))
+                                outer.newIteratorWithBase(base).use { iterator ->
+                                    iterator.seekToFirst()
+                                    iterator.status()
+                                    assertEquals("base,delta", iterator.value().decodeToString())
+                                    family.close()
+                                    assertFalse(iterator.isOwningHandle())
+                                    assertFailsWith<IllegalStateException> { iterator.seekToFirst() }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Test

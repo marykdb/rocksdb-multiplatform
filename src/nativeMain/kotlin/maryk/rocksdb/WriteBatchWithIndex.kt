@@ -2,156 +2,23 @@
 
 package maryk.rocksdb
 
+import cnames.structs.rocksdb_comparator_t
 import cnames.structs.rocksdb_writebatch_wi_t
-import kotlinx.cinterop.ByteVar
-import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
-import kotlinx.cinterop.StableRef
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
-import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.convert
-import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.value
 import maryk.asSizeT
-import maryk.sizeTToInt
 import maryk.toByteArray
 import maryk.usePointer
 import maryk.usePointers
 import maryk.wrapWithErrorThrower
-import platform.posix.size_t
 import platform.posix.size_tVar
 import rocksdb.rocksdb_free
 import rocksdb.rocksdb_writebatch_wi_create
-
-private class WriteBatchWithIndexLookupState(
-    private val key: ByteArray
-) {
-    var found = false
-        private set
-    var value: ByteArray? = null
-        private set
-    var failure: Throwable? = null
-        private set
-
-    fun putColumnFamilyIfMatches(
-        columnFamilyId: UInt,
-        expectedColumnFamilyId: UInt,
-        keyPointer: CPointer<ByteVar>?,
-        keyLength: size_t,
-        valuePointer: CPointer<ByteVar>?,
-        valueLength: size_t
-    ) {
-        if (columnFamilyId != expectedColumnFamilyId) return
-        putIfMatches(keyPointer, keyLength, valuePointer, valueLength)
-    }
-
-    fun deleteColumnFamilyIfMatches(
-        columnFamilyId: UInt,
-        expectedColumnFamilyId: UInt,
-        keyPointer: CPointer<ByteVar>?,
-        keyLength: size_t
-    ) {
-        if (columnFamilyId != expectedColumnFamilyId) return
-        deleteIfMatches(keyPointer, keyLength)
-    }
-
-    fun putIfMatches(keyPointer: CPointer<ByteVar>?, keyLength: size_t, valuePointer: CPointer<ByteVar>?, valueLength: size_t) {
-        if (!matches(keyPointer, keyLength)) return
-        found = true
-        value = if (valueLength == 0.asSizeT()) {
-            ByteArray(0)
-        } else {
-            val pointer = valuePointer
-            if (pointer == null) {
-                failure = IllegalStateException("RocksDB reported a write batch value with $valueLength bytes but returned null.")
-                null
-            } else {
-                try {
-                    pointer.toByteArray(valueLength)
-                } catch (throwable: Throwable) {
-                    failure = throwable
-                    null
-                }
-            }
-        }
-    }
-
-    fun deleteIfMatches(keyPointer: CPointer<ByteVar>?, keyLength: size_t) {
-        if (!matches(keyPointer, keyLength)) return
-        found = false
-        value = null
-    }
-
-    private fun matches(keyPointer: CPointer<ByteVar>?, keyLength: size_t): Boolean {
-        val length = try {
-            sizeTToInt(keyLength, "write batch key")
-        } catch (throwable: Throwable) {
-            failure = throwable
-            return false
-        }
-        if (length != key.size) return false
-        if (length == 0) return true
-        val pointer = keyPointer
-        if (pointer == null) {
-            failure = IllegalStateException("RocksDB reported a write batch key with $keyLength bytes but returned null.")
-            return false
-        }
-        return try {
-            pointer.readBytes(length).contentEquals(key)
-        } catch (throwable: Throwable) {
-            failure = throwable
-            false
-        }
-    }
-}
-
-private val writeBatchWithIndexPutCallback = staticCFunction<COpaquePointer?, CPointer<ByteVar>?, size_t, CPointer<ByteVar>?, size_t, Unit> { state, key, keyLength, value, valueLength ->
-    try {
-        state?.asStableRef<WriteBatchWithIndexLookupState>()?.get()
-            ?.putIfMatches(key, keyLength, value, valueLength)
-    } catch (_: Throwable) {
-    }
-}
-
-private val writeBatchWithIndexDeleteCallback = staticCFunction<COpaquePointer?, CPointer<ByteVar>?, size_t, Unit> { state, key, keyLength ->
-    try {
-        state?.asStableRef<WriteBatchWithIndexLookupState>()?.get()
-            ?.deleteIfMatches(key, keyLength)
-    } catch (_: Throwable) {
-    }
-}
-
-private class WriteBatchWithIndexColumnFamilyLookupState(
-    key: ByteArray,
-    val columnFamilyId: UInt,
-) {
-    val lookup = WriteBatchWithIndexLookupState(key)
-}
-
-private val writeBatchWithIndexPutColumnFamilyCallback = staticCFunction<COpaquePointer?, UInt, CPointer<ByteVar>?, size_t, CPointer<ByteVar>?, size_t, Unit> { state, columnFamilyId, key, keyLength, value, valueLength ->
-    try {
-        state?.asStableRef<WriteBatchWithIndexColumnFamilyLookupState>()?.get()?.let {
-            it.lookup.putColumnFamilyIfMatches(columnFamilyId, it.columnFamilyId, key, keyLength, value, valueLength)
-        }
-    } catch (_: Throwable) {
-    }
-}
-
-private val writeBatchWithIndexDeleteColumnFamilyCallback = staticCFunction<COpaquePointer?, UInt, CPointer<ByteVar>?, size_t, Unit> { state, columnFamilyId, key, keyLength ->
-    try {
-        state?.asStableRef<WriteBatchWithIndexColumnFamilyLookupState>()?.get()?.let {
-            it.lookup.deleteColumnFamilyIfMatches(columnFamilyId, it.columnFamilyId, key, keyLength)
-        }
-    } catch (_: Throwable) {
-    }
-}
-
-private val writeBatchWithIndexMergeColumnFamilyCallback = staticCFunction<COpaquePointer?, UInt, CPointer<ByteVar>?, size_t, CPointer<ByteVar>?, size_t, Unit> { _, _, _, _, _, _ ->
-}
 
 actual class WriteBatchWithIndex(
     internal val native: CPointer<rocksdb_writebatch_wi_t>,
@@ -161,13 +28,11 @@ actual class WriteBatchWithIndex(
     private val supportsBorrowedWriteBatch: Boolean = true,
     private var transactionOwner: Transaction? = null,
 ) : AbstractWriteBatch() {
-    // The C iterate fallback only reports put/delete records, so disable it
-    // after records it cannot observe.
-    private var batchOnlyFallbackSafe = true
     private val borrowedIterators = mutableSetOf<RocksIterator>()
     private val iteratorRegistryGuard = NativeLifecycleGuard()
     private val borrowedWBWIIterators = mutableSetOf<WBWIRocksIterator>()
     private val borrowedWriteBatches = mutableSetOf<WriteBatch>()
+    private val retainedColumnFamilyComparators = mutableMapOf<CPointer<rocksdb_comparator_t>, AbstractComparator>()
 
     init {
         if (!ownsNative) {
@@ -189,17 +54,17 @@ actual class WriteBatchWithIndex(
         fallbackIndexComparator,
     )
 
-    actual fun newIterator(columnFamilyHandle: ColumnFamilyHandle): WBWIRocksIterator {
-        checkOpenHandle()
-        columnFamilyHandle.checkOwningHandle()
-        val iterator = rocksdb.rocksdb_writebatch_wi_create_iterator_cf(native, columnFamilyHandle.native)
-        return borrowWBWIIterator(WBWIRocksIterator(
-            requireNotNull(iterator) {
-                "RocksDB returned null write-batch-with-index column-family iterator"
-            },
-            this,
-        ))
-    }
+    actual fun newIterator(columnFamilyHandle: ColumnFamilyHandle): WBWIRocksIterator =
+        columnFamilyHandle.withOwningDatabase(transactionOwner?.database) {
+            checkOpenHandle()
+            val iterator = rocksdb.rocksdb_writebatch_wi_create_iterator_cf(native, columnFamilyHandle.native)
+            borrowWBWIIterator(WBWIRocksIterator(
+                requireNotNull(iterator) {
+                    "RocksDB returned null write-batch-with-index column-family iterator"
+                },
+                this,
+            ))
+        }
 
     actual fun newIterator(): WBWIRocksIterator {
         checkOpenHandle()
@@ -212,104 +77,57 @@ actual class WriteBatchWithIndex(
         ))
     }
 
-    actual fun newIteratorWithBase(columnFamilyHandle: ColumnFamilyHandle, baseIterator: RocksIterator): RocksIterator {
-        return baseIterator.withDatabaseLifecycleLock {
-            checkOpenHandle()
-            columnFamilyHandle.checkOpenForDatabase(baseIterator.database)
-            check(baseIterator.isOwningHandle()) { "Base iterator is already closed or transferred." }
-            val baseOwners = baseIterator.transferWrapperOwnershipToNativeAndDetachOwners()
-            val iterator = rocksdb.rocksdb_writebatch_wi_create_iterator_with_base_cf(
-                native,
-                baseIterator.native,
-                columnFamilyHandle.native
-            )
-            borrowIterator(RocksIterator(
-                requireNotNull(iterator) {
-                    "RocksDB returned null write-batch-with-index column-family iterator"
-                },
-                dbOwner = baseOwners.dbOwner,
-                transactionOwner = baseOwners.transactionOwner,
-                writeBatchWithIndexOwner = this,
-                inheritedWriteBatchWithIndexOwners = baseOwners.writeBatchWithIndexOwners,
-                readOptionsDependencies = baseOwners.readOptionsOwners,
-            ))
-        }
-    }
+    actual fun newIteratorWithBase(columnFamilyHandle: ColumnFamilyHandle, baseIterator: RocksIterator): RocksIterator =
+        newIteratorWithBase(columnFamilyHandle, baseIterator, null)
 
     actual fun newIteratorWithBase(
         columnFamilyHandle: ColumnFamilyHandle,
         baseIterator: RocksIterator,
         readOptions: ReadOptions?
-    ): RocksIterator {
-        if (readOptions == null) return newIteratorWithBase(columnFamilyHandle, baseIterator)
-        return baseIterator.withDatabaseLifecycleLock {
-            checkOpenHandle()
-            columnFamilyHandle.checkOpenForDatabase(baseIterator.database)
-            readOptions.checkOpenForRead(baseIterator.database)
-            check(baseIterator.isOwningHandle()) { "Base iterator is already closed or transferred." }
-            val baseOwners = baseIterator.transferWrapperOwnershipToNativeAndDetachOwners()
-            val iterator = rocksdb.rocksdb_writebatch_wi_create_iterator_with_base_cf_readopts(
-                native,
-                baseIterator.native,
-                columnFamilyHandle.native,
-                readOptions.native,
+    ): RocksIterator = baseIterator.withDatabaseLifecycleLock {
+        checkOpenHandle()
+        columnFamilyHandle.checkOpenForDatabase(baseIterator.database)
+        readOptions?.checkOpenForRead(baseIterator.database)
+        check(baseIterator.isOwningHandle()) { "Base iterator is already closed or transferred." }
+        val baseOwners = baseIterator.transferWrapperOwnershipToNativeAndDetachOwners()
+        val iterator = if (readOptions == null) {
+            rocksdb.rocksdb_writebatch_wi_create_iterator_with_base_cf(native, baseIterator.native, columnFamilyHandle.native)
+        } else {
+            rocksdb.rocksdb_writebatch_wi_create_iterator_with_base_cf_readopts(
+                native, baseIterator.native, columnFamilyHandle.native, readOptions.native,
             )
-            borrowIterator(RocksIterator(
-                requireNotNull(iterator) {
-                    "RocksDB returned null write-batch-with-index column-family iterator"
-                },
-                dbOwner = baseOwners.dbOwner,
-                transactionOwner = baseOwners.transactionOwner,
-                writeBatchWithIndexOwner = this,
-                inheritedWriteBatchWithIndexOwners = baseOwners.writeBatchWithIndexOwners,
-                readOptionsDependencies = baseOwners.readOptionsOwners + readOptions,
-            ))
         }
+        borrowIterator(RocksIterator(
+            requireNotNull(iterator) {
+                "RocksDB returned null write-batch-with-index column-family iterator"
+            },
+            dbOwner = baseOwners.dbOwner,
+            transactionOwner = baseOwners.transactionOwner,
+            writeBatchWithIndexOwner = this,
+            inheritedWriteBatchWithIndexOwners = baseOwners.writeBatchWithIndexOwners,
+            readOptionsDependencies = readOptions?.let { baseOwners.readOptionsOwners + it } ?: baseOwners.readOptionsOwners,
+            columnFamilyOwners = if (columnFamilyHandle.ownsNativeColumnFamily) {
+                baseOwners.columnFamilyOwners + columnFamilyHandle
+            } else {
+                baseOwners.columnFamilyOwners
+            },
+        ))
     }
 
-    actual fun newIteratorWithBase(baseIterator: RocksIterator): RocksIterator {
-        return baseIterator.withDatabaseLifecycleLock {
-            checkOpenHandle()
-            check(baseIterator.isOwningHandle()) { "Base iterator is already closed or transferred." }
-            val baseOwners = baseIterator.transferWrapperOwnershipToNativeAndDetachOwners()
-            val iterator = rocksdb.rocksdb_writebatch_wi_create_iterator_with_base(native, baseIterator.native)
-            borrowIterator(RocksIterator(
-                requireNotNull(iterator) {
-                    "RocksDB returned null write-batch-with-index iterator"
-                },
-                dbOwner = baseOwners.dbOwner,
-                transactionOwner = baseOwners.transactionOwner,
-                writeBatchWithIndexOwner = this,
-                inheritedWriteBatchWithIndexOwners = baseOwners.writeBatchWithIndexOwners,
-                readOptionsDependencies = baseOwners.readOptionsOwners,
-            ))
-        }
-    }
+    actual fun newIteratorWithBase(baseIterator: RocksIterator): RocksIterator =
+        newIteratorWithBase(baseIterator, null)
 
-    actual fun newIteratorWithBase(baseIterator: RocksIterator, readOptions: ReadOptions?): RocksIterator {
-        if (readOptions == null) return newIteratorWithBase(baseIterator)
-        return baseIterator.withDatabaseLifecycleLock {
+    actual fun newIteratorWithBase(baseIterator: RocksIterator, readOptions: ReadOptions?): RocksIterator =
+        baseIterator.withDatabaseLifecycleLock {
             checkOpenHandle()
-            readOptions.checkOpenForRead(baseIterator.database)
             check(baseIterator.isOwningHandle()) { "Base iterator is already closed or transferred." }
-            val baseOwners = baseIterator.transferWrapperOwnershipToNativeAndDetachOwners()
-            val iterator = rocksdb.rocksdb_writebatch_wi_create_iterator_with_base_readopts(
-                native,
-                baseIterator.native,
-                readOptions.native,
-            )
-            borrowIterator(RocksIterator(
-                requireNotNull(iterator) {
-                    "RocksDB returned null write-batch-with-index iterator"
-                },
-                dbOwner = baseOwners.dbOwner,
-                transactionOwner = baseOwners.transactionOwner,
-                writeBatchWithIndexOwner = this,
-                inheritedWriteBatchWithIndexOwners = baseOwners.writeBatchWithIndexOwners,
-                readOptionsDependencies = baseOwners.readOptionsOwners + readOptions,
-            ))
+            val db = checkNotNull(baseIterator.database) { "Base iterator has no owning database." }
+            // The default-family C factory omits the handle needed to resolve merge operands.
+            // Closing this wrapper leaves the DB-owned default family handle alive.
+            db.getDefaultColumnFamily().use { family ->
+                newIteratorWithBase(family, baseIterator, readOptions)
+            }
         }
-    }
 
     actual fun getFromBatch(columnFamilyHandle: ColumnFamilyHandle, options: DBOptions, key: ByteArray): ByteArray? {
         checkOpenHandle()
@@ -339,7 +157,7 @@ actual class WriteBatchWithIndex(
                 }
             }
         }
-        return a ?: if (batchOnlyFallbackSafe) findColumnFamilyBatchValueByIterating(columnFamilyHandle, key) else null
+        return a
     }
 
     actual fun getFromBatch(options: DBOptions, key: ByteArray): ByteArray? {
@@ -368,7 +186,7 @@ actual class WriteBatchWithIndex(
                 }
             }
         }
-        return a ?: if (batchOnlyFallbackSafe) findDefaultBatchValueByIterating(key) else null
+        return a
     }
 
     actual fun getFromBatchAndDB(
@@ -438,45 +256,6 @@ actual class WriteBatchWithIndex(
         }
     }
 
-    private fun findDefaultBatchValueByIterating(key: ByteArray): ByteArray? {
-        val state = WriteBatchWithIndexLookupState(key)
-        val ref = StableRef.create(state)
-        try {
-            rocksdb.rocksdb_writebatch_wi_iterate(
-                native,
-                ref.asCPointer(),
-                writeBatchWithIndexPutCallback,
-                writeBatchWithIndexDeleteCallback,
-            )
-        } finally {
-            ref.dispose()
-        }
-        state.failure?.let { throw it }
-        return if (state.found) state.value else null
-    }
-
-    private fun findColumnFamilyBatchValueByIterating(columnFamilyHandle: ColumnFamilyHandle, key: ByteArray): ByteArray? {
-        if (!supportsBorrowedWriteBatch) return null
-        val state = WriteBatchWithIndexColumnFamilyLookupState(key, columnFamilyHandle.getID().toUInt())
-        val ref = StableRef.create(state)
-        val writeBatch = requireNotNull(rocksdb.rocksdb_writebatch_wi_get_write_batch(native)) {
-            "RocksDB returned null write-batch-with-index underlying batch"
-        }
-        try {
-            rocksdb.rocksdb_writebatch_iterate_cf(
-                writeBatch,
-                ref.asCPointer(),
-                writeBatchWithIndexPutColumnFamilyCallback,
-                writeBatchWithIndexDeleteColumnFamilyCallback,
-                writeBatchWithIndexMergeColumnFamilyCallback,
-            )
-        } finally {
-            ref.dispose()
-        }
-        state.lookup.failure?.let { throw it }
-        return if (state.lookup.found) state.lookup.value else null
-    }
-
     override fun close() {
         transactionOwner?.unregisterBorrowedWriteBatchWithIndex(this)
         transactionOwner = null
@@ -487,6 +266,8 @@ actual class WriteBatchWithIndex(
             rocksdb.rocksdb_writebatch_wi_destroy(native)
             ownedComparator?.closeFromOptions()
             ownedComparator = null
+            retainedColumnFamilyComparators.values.forEach { it.closeFromOptions() }
+            retainedColumnFamilyComparators.clear()
             super.close()
         } else if (!ownsNative && tryCloseBorrowed()) {
             invalidateBorrowedWriteBatches()
@@ -548,9 +329,16 @@ actual class WriteBatchWithIndex(
         iterators.forEach { it.invalidateFromOwner() }
     }
 
+    private fun withColumnFamilyWrite(columnFamily: ColumnFamilyHandle, write: () -> Unit) =
+        columnFamily.withOwningDatabase(transactionOwner?.database) { db ->
+            checkOpenHandle()
+            // RocksDB keeps column-family comparator pointers in the index, including after clear().
+            if (ownsNative) db?.retainComparatorsForBatch(retainedColumnFamilyComparators)
+            write()
+        }
+
     override fun singleDelete(key: ByteArray) {
         checkOpenHandle()
-        batchOnlyFallbackSafe = false
         wrapWithErrorThrower { error ->
             key.usePointer { keyPointer ->
                 rocksdb.rocksdb_writebatch_wi_singledelete(native, keyPointer, key.size.asSizeT(), error)
@@ -558,22 +346,20 @@ actual class WriteBatchWithIndex(
         }
     }
 
-    override fun singleDelete(columnFamilyHandle: ColumnFamilyHandle, key: ByteArray) {
-        checkOpenHandle()
-        columnFamilyHandle.checkOwningHandle()
-        batchOnlyFallbackSafe = false
-        wrapWithErrorThrower { error ->
-            key.usePointer { keyPointer ->
-                rocksdb.rocksdb_writebatch_wi_singledelete_cf(
-                    native,
-                    columnFamilyHandle.native,
-                    keyPointer,
-                    key.size.asSizeT(),
-                    error
-                )
+    override fun singleDelete(columnFamilyHandle: ColumnFamilyHandle, key: ByteArray) =
+        withColumnFamilyWrite(columnFamilyHandle) {
+            wrapWithErrorThrower { error ->
+                key.usePointer { keyPointer ->
+                    rocksdb.rocksdb_writebatch_wi_singledelete_cf(
+                        native,
+                        columnFamilyHandle.native,
+                        keyPointer,
+                        key.size.asSizeT(),
+                        error
+                    )
+                }
             }
         }
-    }
 
     override fun count(): Int {
         checkOpenHandle()
@@ -596,27 +382,25 @@ actual class WriteBatchWithIndex(
         }
     }
 
-    override fun put(columnFamilyHandle: ColumnFamilyHandle, key: ByteArray, value: ByteArray) {
-        checkOpenHandle()
-        columnFamilyHandle.checkOwningHandle()
-        wrapWithErrorThrower { error ->
-            usePointers(key, value) { keyPointer, valuePointer ->
-                rocksdb.rocksdb_writebatch_wi_put_cf(
-                    native,
-                    columnFamilyHandle.native,
-                    keyPointer,
-                    key.size.asSizeT(),
-                    valuePointer,
-                    value.size.asSizeT(),
-                    error
-                )
+    override fun put(columnFamilyHandle: ColumnFamilyHandle, key: ByteArray, value: ByteArray) =
+        withColumnFamilyWrite(columnFamilyHandle) {
+            wrapWithErrorThrower { error ->
+                usePointers(key, value) { keyPointer, valuePointer ->
+                    rocksdb.rocksdb_writebatch_wi_put_cf(
+                        native,
+                        columnFamilyHandle.native,
+                        keyPointer,
+                        key.size.asSizeT(),
+                        valuePointer,
+                        value.size.asSizeT(),
+                        error
+                    )
+                }
             }
         }
-    }
 
     override fun merge(key: ByteArray, value: ByteArray) {
         checkOpenHandle()
-        batchOnlyFallbackSafe = false
         wrapWithErrorThrower { error ->
             usePointers(key, value) { keyPointer, valuePointer ->
                 rocksdb.rocksdb_writebatch_wi_merge(
@@ -631,24 +415,22 @@ actual class WriteBatchWithIndex(
         }
     }
 
-    override fun merge(columnFamilyHandle: ColumnFamilyHandle, key: ByteArray, value: ByteArray) {
-        checkOpenHandle()
-        columnFamilyHandle.checkOwningHandle()
-        batchOnlyFallbackSafe = false
-        wrapWithErrorThrower { error ->
-            usePointers(key, value) { keyPointer, valuePointer ->
-                rocksdb.rocksdb_writebatch_wi_merge_cf(
-                    native,
-                    columnFamilyHandle.native,
-                    keyPointer,
-                    key.size.asSizeT(),
-                    valuePointer,
-                    value.size.asSizeT(),
-                    error
-                )
+    override fun merge(columnFamilyHandle: ColumnFamilyHandle, key: ByteArray, value: ByteArray) =
+        withColumnFamilyWrite(columnFamilyHandle) {
+            wrapWithErrorThrower { error ->
+                usePointers(key, value) { keyPointer, valuePointer ->
+                    rocksdb.rocksdb_writebatch_wi_merge_cf(
+                        native,
+                        columnFamilyHandle.native,
+                        keyPointer,
+                        key.size.asSizeT(),
+                        valuePointer,
+                        value.size.asSizeT(),
+                        error
+                    )
+                }
             }
         }
-    }
 
     override fun delete(key: ByteArray) {
         checkOpenHandle()
@@ -659,25 +441,23 @@ actual class WriteBatchWithIndex(
         }
     }
 
-    override fun delete(columnFamilyHandle: ColumnFamilyHandle, key: ByteArray) {
-        checkOpenHandle()
-        columnFamilyHandle.checkOwningHandle()
-        wrapWithErrorThrower { error ->
-            key.usePointer { keyPointer ->
-                rocksdb.rocksdb_writebatch_wi_delete_cf(
-                    native,
-                    columnFamilyHandle.native,
-                    keyPointer,
-                    key.size.asSizeT(),
-                    error
-                )
+    override fun delete(columnFamilyHandle: ColumnFamilyHandle, key: ByteArray) =
+        withColumnFamilyWrite(columnFamilyHandle) {
+            wrapWithErrorThrower { error ->
+                key.usePointer { keyPointer ->
+                    rocksdb.rocksdb_writebatch_wi_delete_cf(
+                        native,
+                        columnFamilyHandle.native,
+                        keyPointer,
+                        key.size.asSizeT(),
+                        error
+                    )
+                }
             }
         }
-    }
 
     override fun deleteRange(beginKey: ByteArray, endKey: ByteArray) {
         checkOpenHandle()
-        batchOnlyFallbackSafe = false
         wrapWithErrorThrower { error ->
             usePointers(beginKey, endKey) { beginPointer, endPointer ->
                 rocksdb.rocksdb_writebatch_wi_delete_range(
@@ -695,7 +475,6 @@ actual class WriteBatchWithIndex(
     override fun deleteRange(columnFamilyHandle: ColumnFamilyHandle, beginKey: ByteArray, endKey: ByteArray) {
         checkOpenHandle()
         columnFamilyHandle.checkOwningHandle()
-        batchOnlyFallbackSafe = false
         wrapWithErrorThrower { error ->
             usePointers(beginKey, endKey) { beginPointer, endPointer ->
                 rocksdb.rocksdb_writebatch_wi_delete_range_cf(
@@ -727,7 +506,6 @@ actual class WriteBatchWithIndex(
         }
         invalidateBorrowedIterators()
         invalidateBorrowedWBWIIterators()
-        batchOnlyFallbackSafe = true
     }
 
     override fun setSavePoint() {
@@ -737,7 +515,6 @@ actual class WriteBatchWithIndex(
 
     override fun rollbackToSavePoint() {
         checkOpenHandle()
-        batchOnlyFallbackSafe = false
         wrapWithErrorThrower { error ->
             rocksdb.rocksdb_writebatch_wi_rollback_to_save_point(native, error)
         }
@@ -747,7 +524,6 @@ actual class WriteBatchWithIndex(
 
     override fun popSavePoint() {
         checkOpenHandle()
-        batchOnlyFallbackSafe = false
         wrapWithErrorThrower { error ->
             rocksdb.rocksdb_writebatch_wi_pop_save_point(native, error)
         }

@@ -81,7 +81,7 @@ expect class WriteBatchWithIndex : AbstractWriteBatch {
      * It will invalidate the current `key()` and `value()` of the iterator, even before
      * the write batch update finishes. The state may recover after `next()` is called.
      *
-     * @param columnFamilyHandle The column family to iterate over.
+     * @param columnFamilyHandle The column family to iterate over. Keep it open until the returned iterator closes.
      * @param baseIterator       The base iterator, e.g., [RocksDB.newIterator].
      * @return An iterator showing a view comprised of both the database
      * point-in-time from [baseIterator] and modifications made in this write batch.
@@ -100,7 +100,7 @@ expect class WriteBatchWithIndex : AbstractWriteBatch {
      * It will invalidate the current `key()` and `value()` of the iterator, even before
      * the write batch update finishes. The state may recover after `next()` is called.
      *
-     * @param columnFamilyHandle The column family to iterate over.
+     * @param columnFamilyHandle The column family to iterate over. Keep it open until the returned iterator closes.
      * @param baseIterator       The base iterator, e.g., [RocksDB.newIterator].
      * @param readOptions        The read options, or `null`.
      * @return An iterator showing a view comprised of both the database

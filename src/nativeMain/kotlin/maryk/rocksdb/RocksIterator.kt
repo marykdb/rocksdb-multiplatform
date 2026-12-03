@@ -15,6 +15,7 @@ internal data class IteratorOwnerTransfer(
     val transactionOwner: Transaction?,
     val writeBatchWithIndexOwners: Set<WriteBatchWithIndex>,
     val readOptionsOwners: Set<ReadOptions>,
+    val columnFamilyOwners: Set<ColumnFamilyHandle>,
 )
 
 actual class RocksIterator internal constructor(
@@ -24,6 +25,7 @@ actual class RocksIterator internal constructor(
     writeBatchWithIndexOwner: WriteBatchWithIndex? = null,
     inheritedWriteBatchWithIndexOwners: Set<WriteBatchWithIndex> = emptySet(),
     readOptionsDependencies: Set<ReadOptions> = emptySet(),
+    private var columnFamilyOwners: Set<ColumnFamilyHandle> = emptySet(),
 ) : AbstractRocksIterator<RocksDB>(native) {
     internal override val database: RocksDB? get() = dbOwner ?: transactionOwner?.database
 
@@ -34,6 +36,7 @@ actual class RocksIterator internal constructor(
         dbOwner?.registerBorrowedIterator(this)
         transactionOwner?.registerBorrowedIterator(this)
         writeBatchWithIndexOwners.forEach { it.registerBorrowedIterator(this) }
+        columnFamilyOwners.forEach { it.registerBorrowedMergedIterator(this) }
         readOptionsDependencies.forEach(::dependOnReadOptions)
     }
 
@@ -87,6 +90,7 @@ actual class RocksIterator internal constructor(
         db?.unregisterBorrowedIterator(this)
         owner?.unregisterBorrowedIterator(this)
         batches.forEach { it.unregisterBorrowedIterator(this) }
+        detachColumnFamilyOwners()
     }
 
     internal fun invalidateFromOwner() {
@@ -114,6 +118,7 @@ actual class RocksIterator internal constructor(
             transactionOwner,
             writeBatchWithIndexOwners.toSet(),
             detachReadOptionsOwners(),
+            detachColumnFamilyOwners(),
         ).also {
             dbOwner?.unregisterBorrowedIterator(this)
             transactionOwner?.unregisterBorrowedIterator(this)
@@ -123,4 +128,10 @@ actual class RocksIterator internal constructor(
             writeBatchWithIndexOwners.clear()
         }
     }
+
+    private fun detachColumnFamilyOwners(): Set<ColumnFamilyHandle> =
+        columnFamilyOwners.also { handles ->
+            handles.forEach { it.unregisterBorrowedMergedIterator(this) }
+            columnFamilyOwners = emptySet()
+        }
 }

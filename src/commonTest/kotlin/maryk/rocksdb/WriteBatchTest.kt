@@ -1,5 +1,6 @@
 package maryk.rocksdb
 
+import maryk.ByteBuffer
 import maryk.assertContentEquals
 import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
@@ -336,6 +337,72 @@ class WriteBatchTest {
     }
 
     @Test
+    fun indexedBatchDoesNotResurrectComparatorEquivalentDeletedKeys() {
+        val original = "Upper".encodeToByteArray()
+        val equivalent = "upper".encodeToByteArray()
+        val value = byteArrayOf(0, -1, 0)
+        ComparatorOptions().use { comparatorOptions ->
+            DBOptions().use { options ->
+                for (overwrite in listOf(false, true)) {
+                    AsciiCaseInsensitiveComparator(comparatorOptions).use { comparator ->
+                        WriteBatchWithIndex(comparator, 0, overwrite).use { batch ->
+                            batch.put(original, value)
+                            assertContentEquals(value, batch.getFromBatch(options, equivalent))
+                            batch.delete(equivalent)
+                            assertNull(batch.getFromBatch(options, original))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun indexedBatchDoesNotResurrectKeysDeletedWithTheColumnFamilyComparator() {
+        val original = "Upper".encodeToByteArray()
+        val equivalent = "upper".encodeToByteArray()
+        val value = byteArrayOf(0, 7)
+        ComparatorOptions().use { comparatorOptions ->
+            AsciiCaseInsensitiveComparator(comparatorOptions).use { comparator ->
+                ColumnFamilyOptions().setComparator(comparator).use { familyOptions ->
+                    DBOptions().use { options ->
+                        openRocksDB(createTestFolder()).use { db ->
+                            val descriptor = ColumnFamilyDescriptor("fold".encodeToByteArray(), familyOptions)
+                            db.createColumnFamily(descriptor).use { family ->
+                                WriteBatchWithIndex(true).use { batch ->
+                                    batch.put(family, original, value)
+                                    assertContentEquals(value, batch.getFromBatch(family, options, equivalent))
+                                    batch.delete(family, equivalent)
+                                    assertNull(batch.getFromBatch(family, options, original))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private class AsciiCaseInsensitiveComparator(options: ComparatorOptions) : AbstractComparator(options) {
+        override fun name(): String = "test.AsciiCaseInsensitiveComparator"
+
+        override fun compare(a: ByteBuffer, b: ByteBuffer): Int {
+            val aLength = a.remaining()
+            val bLength = b.remaining()
+            for (index in 0 until minOf(aLength, bLength)) {
+                val difference = fold(a[a.position() + index]) - fold(b[b.position() + index])
+                if (difference != 0) return difference
+            }
+            return aLength.compareTo(bLength)
+        }
+
+        private fun fold(byte: Byte): Int {
+            val code = byte.toUByte().toInt()
+            return if (code in 'A'.code..'Z'.code) code + ('a'.code - 'A'.code) else code
+        }
+    }
+
+    @Test
     fun writeBatchWithIndexGetFromBatchAndDBReadsDbAndBatchValues() {
         Options().setCreateIfMissing(true).use { options ->
             openRocksDB(options, createTestFolder()).use { db ->
@@ -532,6 +599,41 @@ class WriteBatchTest {
                         assertTrue(iterator.isValid())
                         assertContentEquals("b".encodeToByteArray(), iterator.key())
                         assertContentEquals("batch".encodeToByteArray(), iterator.value())
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun newIteratorWithBaseResolvesDefaultFamilyMergeOperands() {
+        val shared = "a".encodeToByteArray()
+        val deltaOnly = "b".encodeToByteArray()
+        Options().setCreateIfMissing(true).setMergeOperatorName("stringappend").use { options ->
+            openRocksDB(options, createTestFolder()).use { db ->
+                db.put(shared, "base".encodeToByteArray())
+                WriteBatchWithIndex(true).use { batch ->
+                    batch.merge(shared, "delta".encodeToByteArray())
+                    batch.merge(deltaOnly, "new".encodeToByteArray())
+                    ReadOptions().use { reads ->
+                        for (useReadOptions in listOf(false, true)) {
+                            val base = db.newIterator()
+                            val iterator = if (useReadOptions) {
+                                batch.newIteratorWithBase(base, reads)
+                            } else {
+                                batch.newIteratorWithBase(base)
+                            }
+                            iterator.use {
+                                it.seekToFirst()
+                                it.status()
+                                assertContentEquals(shared, it.key())
+                                assertContentEquals("base,delta".encodeToByteArray(), it.value())
+                                it.next()
+                                it.status()
+                                assertContentEquals(deltaOnly, it.key())
+                                assertContentEquals("new".encodeToByteArray(), it.value())
+                            }
+                        }
                     }
                 }
             }

@@ -6,6 +6,7 @@ package maryk.rocksdb
 import kotlinx.cinterop.ptr
 import cnames.structs.rocksdb_column_family_handle_t
 import cnames.structs.rocksdb_column_family_metadata_t
+import cnames.structs.rocksdb_comparator_t
 import cnames.structs.rocksdb_export_import_files_metadata_t
 import cnames.structs.rocksdb_iterator_t
 import cnames.structs.rocksdb_pinnableslice_t
@@ -282,6 +283,8 @@ internal inline fun createColumnFamilyHandle(
 
 internal class NativeDatabaseIdentity {
     val lifecycleGuard = NativeLifecycleGuard()
+    // The optimistic base view and its owning DB use the same native comparators.
+    val ownedComparators = mutableListOf<AbstractComparator>()
     var fileTraceSession: TraceSession? = null
 }
 
@@ -296,7 +299,7 @@ internal constructor(
     : RocksObject() {
     private val defaultReadOptions = ReadOptions()
     private val defaultWriteOptions = WriteOptions()
-    private val ownedComparators = ownedComparators.toMutableList()
+    private val ownedComparators = databaseIdentity.ownedComparators.also { it.addAll(ownedComparators) }
     private val retainedReferences = retainedReferences.toMutableList()
     private val borrowedIterators = mutableSetOf<RocksIterator>()
     private val borrowedTransactionLogIterators = mutableSetOf<TransactionLogIterator>()
@@ -419,7 +422,7 @@ internal constructor(
                 invalidateColumnFamilyHandles()
                 closeDefaultReferences()
                 closeNativeDatabase()
-                closeOwnedComparators()
+                if (closesDatabase) closeOwnedComparators()
                 clearRetainedReferences()
             }
             traceFailure?.let { throw it }
@@ -521,6 +524,21 @@ internal constructor(
 
     protected fun retainOwnedComparator(comparator: AbstractComparator) {
         ownedComparators += comparator
+    }
+
+    internal fun retainComparatorsForBatch(batchComparators: MutableMap<CPointer<rocksdb_comparator_t>, AbstractComparator>) {
+        for (comparator in ownedComparators) {
+            val handle = comparator.native
+            if (handle !in batchComparators) {
+                batchComparators[handle] = comparator
+                try {
+                    comparator.retainNativeOwner()
+                } catch (failure: Throwable) {
+                    batchComparators.remove(handle)
+                    throw failure
+                }
+            }
+        }
     }
 
     private fun retainNativeReferences(references: List<Any>) {
@@ -2397,7 +2415,8 @@ internal constructor(
             registerColumnFamilyHandle(ColumnFamilyHandle(
                 requireNotNull(rocksdb_get_default_column_family_handle(native)) {
                     "RocksDB returned null default column family handle"
-                }
+                },
+                ownsNativeColumnFamily = false,
             ))
         }
     }

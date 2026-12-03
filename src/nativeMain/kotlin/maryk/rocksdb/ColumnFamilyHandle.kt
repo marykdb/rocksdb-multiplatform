@@ -18,8 +18,11 @@ actual class ColumnFamilyHandle
 internal constructor(
     val native: CPointer<rocksdb_column_family_handle_t>,
     private var dbOwner: RocksDB? = null,
+    internal val ownsNativeColumnFamily: Boolean = true,
 )
     : RocksObject() {
+    private val borrowedMergedIterators = mutableSetOf<RocksIterator>()
+
     override fun close() {
         val owner = dbOwner
         if (owner != null) {
@@ -32,11 +35,22 @@ internal constructor(
     private fun closeLocked() {
         val owner = dbOwner
         if (tryClose()) {
+            val iterators = borrowedMergedIterators.toList()
+            borrowedMergedIterators.clear()
+            iterators.forEach { it.invalidateFromOwner() }
             rocksdb_column_family_handle_destroy(native)
             owner?.unregisterColumnFamilyHandle(this)
             dbOwner = null
             super.close()
         }
+    }
+
+    internal fun registerBorrowedMergedIterator(iterator: RocksIterator) {
+        borrowedMergedIterators += iterator
+    }
+
+    internal fun unregisterBorrowedMergedIterator(iterator: RocksIterator) {
+        borrowedMergedIterators -= iterator
     }
 
     internal fun attachTo(db: RocksDB): ColumnFamilyHandle {
@@ -49,6 +63,19 @@ internal constructor(
         val owner = dbOwner
         require(db == null || owner == null || db.databaseIdentity === owner.databaseIdentity) {
             "Column family belongs to a different database."
+        }
+    }
+
+    internal fun <T> withOwningDatabase(expected: RocksDB?, block: (RocksDB?) -> T): T {
+        val owner = dbOwner
+        if (owner == null) {
+            checkOpenForDatabase(expected)
+            return block(null)
+        }
+
+        return owner.withLifecycleLock {
+            checkOpenForDatabase(expected)
+            block(owner)
         }
     }
 
