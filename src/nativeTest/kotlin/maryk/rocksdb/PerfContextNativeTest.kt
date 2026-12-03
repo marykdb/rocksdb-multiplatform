@@ -1,12 +1,81 @@
 package maryk.rocksdb
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 import maryk.rocksdb.util.createTestDBFolder
 
 class PerfContextNativeTest {
     init {
         loadRocksDBLibrary()
+    }
+
+    @Test
+    fun invalidPerfLevelsLeaveTheCurrentThreadLevelUnchanged() {
+        openRocksDB(createTestDBFolder("invalid-perf-level")).use { db ->
+            val original = db.getPerfLevel()
+            try {
+                db.setPerfLevel(PerfLevel.ENABLE_COUNT)
+                for (level in listOf(PerfLevel.UNINITIALIZED, PerfLevel.OUT_OF_BOUNDS)) {
+                    assertFailsWith<IllegalArgumentException> { db.setPerfLevel(level) }
+                    assertEquals(PerfLevel.ENABLE_COUNT, db.getPerfLevel())
+                }
+            } finally {
+                db.setPerfLevel(original)
+            }
+        }
+    }
+
+    @Test
+    fun perfContextAccessRequiresTheCreatingThread() = runBlocking {
+        openRocksDB(createTestDBFolder("perf-context-thread")).use { db ->
+            db.getPerfContext().use { context ->
+                withContext(Dispatchers.Default) {
+                    assertFailsWith<IllegalStateException> { context.getReadBytes() }
+                    assertFailsWith<IllegalStateException> { context.reset() }
+                    assertFailsWith<IllegalStateException> { context.toString(excludeZeroCounters = false) }
+                    db.getPerfContext().use { local ->
+                        local.reset()
+                        assertEquals(0L, local.getReadBytes())
+                    }
+                }
+                context.reset()
+                assertEquals(0L, context.getReadBytes())
+            }
+        }
+    }
+
+    @Test
+    fun namedCountersMatchTheCurrentRocksDbMetrics() {
+        Options().setCreateIfMissing(true).use { options ->
+            openRocksDB(options, createTestDBFolder("PerfContextNativeTest_metrics")).use { db ->
+                val oldLevel = db.getPerfLevel()
+                try {
+                    db.setPerfLevel(PerfLevel.ENABLE_TIME_AND_CPU_TIME_EXCEPT_FOR_MUTEX)
+                    val key = byteArrayOf(1)
+                    val value = ByteArray(47) { index -> index.toByte() }
+                    db.put(key, value)
+                    db.getPerfContext().use { context ->
+                        context.reset()
+                        repeat(12) { assertContentEquals(value, db[key]) }
+                        assertEquals(12L * value.size, context.getReadBytes())
+                        assertEquals(12L, context.getFromMemtableCount())
+
+                        val report = context.toString(excludeZeroCounters = false)
+                        val cpuTime = Regex("(?:^|, )get_cpu_nanos = ([0-9]+)")
+                            .find(report)?.groupValues?.get(1)?.toLong()
+                        assertEquals(cpuTime, context.getGetCpuNanos())
+                    }
+                } finally {
+                    db.setPerfLevel(oldLevel)
+                }
+            }
+        }
     }
 
     @Test

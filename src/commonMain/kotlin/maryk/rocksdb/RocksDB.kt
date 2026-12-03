@@ -1796,12 +1796,13 @@ expect open class RocksDB : RocksObject {
     fun getEnv(): Env
 
     /**
-     * Adjusts the perf level controlling which counters are collected.
+     * Sets which performance counters are collected for the calling thread.
+     * Use a level from [PerfLevel.DISABLE] through [PerfLevel.ENABLE_TIME].
      */
     fun setPerfLevel(perfLevel: PerfLevel)
 
     /**
-     * Returns the currently configured perf level for this database handle.
+     * Returns the calling thread's current performance level.
      */
     fun getPerfLevel(): PerfLevel
 

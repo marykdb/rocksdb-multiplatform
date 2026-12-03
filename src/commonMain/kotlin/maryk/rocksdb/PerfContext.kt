@@ -1,7 +1,8 @@
 package maryk.rocksdb
 
 /**
- * Snapshot of RocksDB perf context counters.
+ * Live RocksDB performance counters for the thread that obtained this context.
+ * Read or reset the counters on that thread.
  */
 expect class PerfContext : RocksObject {
     fun reset()

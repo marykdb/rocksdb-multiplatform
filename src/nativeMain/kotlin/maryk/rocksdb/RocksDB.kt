@@ -2074,6 +2074,9 @@ internal constructor(
     }
 
     actual fun setPerfLevel(perfLevel: PerfLevel) {
+        require(perfLevel != PerfLevel.UNINITIALIZED && perfLevel != PerfLevel.OUT_OF_BOUNDS) {
+            "$perfLevel is not a valid performance level"
+        }
         rocksdb_set_perf_level(perfLevel.value.toInt())
     }
 

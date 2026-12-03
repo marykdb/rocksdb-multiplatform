@@ -13,10 +13,16 @@ import rocksdb.rocksdb_perfcontext_destroy
 import rocksdb.rocksdb_perfcontext_metric
 import rocksdb.rocksdb_perfcontext_report
 import rocksdb.rocksdb_perfcontext_reset
+import kotlin.native.concurrent.ThreadLocal
+
+@ThreadLocal
+private val perfContextThreadToken = Any()
 
 actual class PerfContext internal constructor(
     internal val native: CPointer<rocksdb_perfcontext_t>,
 ) : RocksObject() {
+    private val ownerThread = perfContextThreadToken
+
     constructor() : this(requireNotNull(rocksdb_perfcontext_create()) { "Unable to allocate RocksDB perf context" })
 
     override fun close() {
@@ -26,14 +32,28 @@ actual class PerfContext internal constructor(
         }
     }
 
-    actual fun reset() {
+    private fun checkOwnerThread() {
         checkOwningHandle()
+        check(ownerThread === perfContextThreadToken) { "Use the perf context on the thread that obtained it." }
+    }
+
+    actual fun reset() {
+        checkOwnerThread()
         rocksdb_perfcontext_reset(native)
     }
 
     private fun metric(metric: PerfContextMetric): Long {
-        checkOwningHandle()
-        return rocksdb_perfcontext_metric(native, metric.id).toCheckedLong("perf context metric ${metric.name}")
+        checkOwnerThread()
+        val name = "perf context metric ${metric.name}"
+        val id = metric.id
+        if (id != null) return rocksdb_perfcontext_metric(native, id).toCheckedLong(name)
+
+        // RocksDB reports these counters by name even when the C API has no numeric identifier.
+        val field = metric.name.lowercase()
+        val entry = toString(excludeZeroCounters = true).splitToSequence(',').firstOrNull {
+            it.substringBefore('=').trim() == field
+        } ?: return 0L
+        return entry.substringAfter('=').trim().toULong().toCheckedLong(name)
     }
 
     actual fun getUserKeyComparisonCount(): Long = metric(PerfContextMetric.USER_KEY_COMPARISON_COUNT)
@@ -247,7 +267,7 @@ actual class PerfContext internal constructor(
     actual fun getNumberAsyncSeek(): Long = metric(PerfContextMetric.NUMBER_ASYNC_SEEK)
 
     actual fun toString(excludeZeroCounters: Boolean): String {
-        checkOwningHandle()
+        checkOwnerThread()
         val raw = requireNotNull(rocksdb_perfcontext_report(native, if (excludeZeroCounters) 1u else 0u)) {
             "RocksDB returned null perf context report"
         }
@@ -258,110 +278,104 @@ actual class PerfContext internal constructor(
         }
     }
 
-    private enum class PerfContextMetric(val id: Int) {
-        USER_KEY_COMPARISON_COUNT(0),
-        BLOCK_CACHE_HIT_COUNT(1),
-        BLOCK_READ_COUNT(2),
-        BLOCK_READ_BYTE(3),
-        BLOCK_READ_TIME(4),
-        BLOCK_READ_CPU_TIME(5),
-        BLOCK_CACHE_INDEX_HIT_COUNT(6),
-        BLOCK_CACHE_STANDALONE_HANDLE_COUNT(7),
-        BLOCK_CACHE_REAL_HANDLE_COUNT(8),
-        INDEX_BLOCK_READ_COUNT(9),
-        BLOCK_CACHE_FILTER_HIT_COUNT(10),
-        FILTER_BLOCK_READ_COUNT(11),
-        COMPRESSION_DICT_BLOCK_READ_COUNT(12),
-        SECONDARY_CACHE_HIT_COUNT(17),
-        COMPRESSED_SEC_CACHE_INSERT_REAL_COUNT(18),
-        COMPRESSED_SEC_CACHE_INSERT_DUMMY_COUNT(19),
-        COMPRESSED_SEC_CACHE_UNCOMPRESSED_BYTES(20),
-        COMPRESSED_SEC_CACHE_COMPRESSED_BYTES(21),
-        BLOCK_CHECKSUM_TIME(22),
-        BLOCK_DECOMPRESS_TIME(23),
-        GET_READ_BYTES(24),
-        MULTIGET_READ_BYTES(25),
-        ITER_READ_BYTES(26),
-        BLOB_CACHE_HIT_COUNT(27),
-        BLOB_READ_COUNT(28),
-        BLOB_READ_BYTE(29),
-        BLOB_READ_TIME(30),
-        BLOB_CHECKSUM_TIME(31),
-        BLOB_DECOMPRESS_TIME(32),
-        INTERNAL_KEY_SKIPPED_COUNT(33),
-        INTERNAL_DELETE_SKIPPED_COUNT(34),
-        INTERNAL_RECENT_SKIPPED_COUNT(35),
-        INTERNAL_MERGE_COUNT(36),
-        INTERNAL_MERGE_POINT_LOOKUP_COUNT(37),
-        INTERNAL_RANGE_DEL_RESEEK_COUNT(38),
-        GET_SNAPSHOT_TIME(39),
-        GET_FROM_MEMTABLE_TIME(40),
-        GET_FROM_MEMTABLE_COUNT(41),
-        GET_POST_PROCESS_TIME(42),
-        GET_FROM_OUTPUT_FILES_TIME(43),
-        SEEK_ON_MEMTABLE_TIME(44),
-        SEEK_ON_MEMTABLE_COUNT(45),
-        NEXT_ON_MEMTABLE_COUNT(46),
-        PREV_ON_MEMTABLE_COUNT(47),
-        SEEK_CHILD_SEEK_TIME(48),
-        SEEK_CHILD_SEEK_COUNT(49),
-        SEEK_MIN_HEAP_TIME(50),
-        SEEK_MAX_HEAP_TIME(51),
-        SEEK_INTERNAL_SEEK_TIME(52),
-        FIND_NEXT_USER_ENTRY_TIME(53),
-        WRITE_WAL_TIME(54),
-        WRITE_MEMTABLE_TIME(55),
-        WRITE_DELAY_TIME(56),
-        WRITE_SCHEDULING_FLUSHES_COMPACTIONS_TIME(57),
-        WRITE_PRE_AND_POST_PROCESS_TIME(58),
-        WRITE_THREAD_WAIT_NANOS(59),
-        DB_MUTEX_LOCK_NANOS(60),
-        DB_CONDITION_WAIT_NANOS(61),
-        MERGE_OPERATOR_TIME_NANOS(62),
-        READ_INDEX_BLOCK_NANOS(63),
-        READ_FILTER_BLOCK_NANOS(64),
-        NEW_TABLE_BLOCK_ITER_NANOS(65),
-        NEW_TABLE_ITERATOR_NANOS(66),
-        BLOCK_SEEK_NANOS(67),
-        FIND_TABLE_NANOS(68),
-        BLOOM_MEMTABLE_HIT_COUNT(69),
-        BLOOM_MEMTABLE_MISS_COUNT(70),
-        BLOOM_SST_HIT_COUNT(71),
-        BLOOM_SST_MISS_COUNT(72),
-        KEY_LOCK_WAIT_TIME(73),
-        KEY_LOCK_WAIT_COUNT(74),
-        ENV_NEW_SEQUENTIAL_FILE_NANOS(75),
-        ENV_NEW_RANDOM_ACCESS_FILE_NANOS(76),
-        ENV_NEW_WRITABLE_FILE_NANOS(77),
-        ENV_REUSE_WRITABLE_FILE_NANOS(78),
-        ENV_NEW_RANDOM_RW_FILE_NANOS(79),
-        ENV_NEW_DIRECTORY_NANOS(80),
-        ENV_FILE_EXISTS_NANOS(81),
-        ENV_GET_CHILDREN_NANOS(82),
-        ENV_GET_CHILDREN_FILE_ATTRIBUTES_NANOS(83),
-        ENV_DELETE_FILE_NANOS(84),
-        ENV_CREATE_DIR_NANOS(85),
-        ENV_CREATE_DIR_IF_MISSING_NANOS(86),
-        ENV_DELETE_DIR_NANOS(87),
-        ENV_GET_FILE_SIZE_NANOS(88),
-        ENV_GET_FILE_MODIFICATION_TIME_NANOS(89),
-        ENV_RENAME_FILE_NANOS(90),
-        ENV_LINK_FILE_NANOS(91),
-        ENV_LOCK_FILE_NANOS(92),
-        ENV_UNLOCK_FILE_NANOS(93),
-        ENV_NEW_LOGGER_NANOS(94),
-        GET_CPU_NANOS(95),
-        ITER_NEXT_CPU_NANOS(96),
-        ITER_PREV_CPU_NANOS(97),
-        ITER_SEEK_CPU_NANOS(98),
-        ENCRYPT_DATA_NANOS(102),
-        DECRYPT_DATA_NANOS(103),
-        NUMBER_ASYNC_SEEK(104);
-
-        companion object {
-            init {
-                require(values().distinctBy { it.id }.size == values().size)
-            }
-        }
+    private enum class PerfContextMetric(val id: Int? = null) {
+        USER_KEY_COMPARISON_COUNT(rocksdb.rocksdb_user_key_comparison_count.toInt()),
+        BLOCK_CACHE_HIT_COUNT(rocksdb.rocksdb_block_cache_hit_count.toInt()),
+        BLOCK_READ_COUNT(rocksdb.rocksdb_block_read_count.toInt()),
+        BLOCK_READ_BYTE(rocksdb.rocksdb_block_read_byte.toInt()),
+        BLOCK_READ_TIME(rocksdb.rocksdb_block_read_time.toInt()),
+        BLOCK_READ_CPU_TIME(rocksdb.rocksdb_block_read_cpu_time.toInt()),
+        BLOCK_CACHE_INDEX_HIT_COUNT,
+        BLOCK_CACHE_STANDALONE_HANDLE_COUNT,
+        BLOCK_CACHE_REAL_HANDLE_COUNT,
+        INDEX_BLOCK_READ_COUNT,
+        BLOCK_CACHE_FILTER_HIT_COUNT,
+        FILTER_BLOCK_READ_COUNT,
+        COMPRESSION_DICT_BLOCK_READ_COUNT,
+        SECONDARY_CACHE_HIT_COUNT,
+        COMPRESSED_SEC_CACHE_INSERT_REAL_COUNT,
+        COMPRESSED_SEC_CACHE_INSERT_DUMMY_COUNT,
+        COMPRESSED_SEC_CACHE_UNCOMPRESSED_BYTES,
+        COMPRESSED_SEC_CACHE_COMPRESSED_BYTES,
+        BLOCK_CHECKSUM_TIME(rocksdb.rocksdb_block_checksum_time.toInt()),
+        BLOCK_DECOMPRESS_TIME(rocksdb.rocksdb_block_decompress_time.toInt()),
+        GET_READ_BYTES(rocksdb.rocksdb_get_read_bytes.toInt()),
+        MULTIGET_READ_BYTES(rocksdb.rocksdb_multiget_read_bytes.toInt()),
+        ITER_READ_BYTES(rocksdb.rocksdb_iter_read_bytes.toInt()),
+        BLOB_CACHE_HIT_COUNT(rocksdb.rocksdb_blob_cache_hit_count.toInt()),
+        BLOB_READ_COUNT(rocksdb.rocksdb_blob_read_count.toInt()),
+        BLOB_READ_BYTE(rocksdb.rocksdb_blob_read_byte.toInt()),
+        BLOB_READ_TIME(rocksdb.rocksdb_blob_read_time.toInt()),
+        BLOB_CHECKSUM_TIME(rocksdb.rocksdb_blob_checksum_time.toInt()),
+        BLOB_DECOMPRESS_TIME(rocksdb.rocksdb_blob_decompress_time.toInt()),
+        INTERNAL_KEY_SKIPPED_COUNT(rocksdb.rocksdb_internal_key_skipped_count.toInt()),
+        INTERNAL_DELETE_SKIPPED_COUNT(rocksdb.rocksdb_internal_delete_skipped_count.toInt()),
+        INTERNAL_RECENT_SKIPPED_COUNT(rocksdb.rocksdb_internal_recent_skipped_count.toInt()),
+        INTERNAL_MERGE_COUNT(rocksdb.rocksdb_internal_merge_count.toInt()),
+        INTERNAL_MERGE_POINT_LOOKUP_COUNT(rocksdb.rocksdb_internal_merge_point_lookup_count.toInt()),
+        INTERNAL_RANGE_DEL_RESEEK_COUNT(rocksdb.rocksdb_internal_range_del_reseek_count.toInt()),
+        GET_SNAPSHOT_TIME(rocksdb.rocksdb_get_snapshot_time.toInt()),
+        GET_FROM_MEMTABLE_TIME(rocksdb.rocksdb_get_from_memtable_time.toInt()),
+        GET_FROM_MEMTABLE_COUNT(rocksdb.rocksdb_get_from_memtable_count.toInt()),
+        GET_POST_PROCESS_TIME(rocksdb.rocksdb_get_post_process_time.toInt()),
+        GET_FROM_OUTPUT_FILES_TIME(rocksdb.rocksdb_get_from_output_files_time.toInt()),
+        SEEK_ON_MEMTABLE_TIME(rocksdb.rocksdb_seek_on_memtable_time.toInt()),
+        SEEK_ON_MEMTABLE_COUNT(rocksdb.rocksdb_seek_on_memtable_count.toInt()),
+        NEXT_ON_MEMTABLE_COUNT(rocksdb.rocksdb_next_on_memtable_count.toInt()),
+        PREV_ON_MEMTABLE_COUNT(rocksdb.rocksdb_prev_on_memtable_count.toInt()),
+        SEEK_CHILD_SEEK_TIME(rocksdb.rocksdb_seek_child_seek_time.toInt()),
+        SEEK_CHILD_SEEK_COUNT(rocksdb.rocksdb_seek_child_seek_count.toInt()),
+        SEEK_MIN_HEAP_TIME(rocksdb.rocksdb_seek_min_heap_time.toInt()),
+        SEEK_MAX_HEAP_TIME(rocksdb.rocksdb_seek_max_heap_time.toInt()),
+        SEEK_INTERNAL_SEEK_TIME(rocksdb.rocksdb_seek_internal_seek_time.toInt()),
+        FIND_NEXT_USER_ENTRY_TIME(rocksdb.rocksdb_find_next_user_entry_time.toInt()),
+        WRITE_WAL_TIME(rocksdb.rocksdb_write_wal_time.toInt()),
+        WRITE_MEMTABLE_TIME(rocksdb.rocksdb_write_memtable_time.toInt()),
+        WRITE_DELAY_TIME(rocksdb.rocksdb_write_delay_time.toInt()),
+        WRITE_SCHEDULING_FLUSHES_COMPACTIONS_TIME,
+        WRITE_PRE_AND_POST_PROCESS_TIME(rocksdb.rocksdb_write_pre_and_post_process_time.toInt()),
+        WRITE_THREAD_WAIT_NANOS,
+        DB_MUTEX_LOCK_NANOS(rocksdb.rocksdb_db_mutex_lock_nanos.toInt()),
+        DB_CONDITION_WAIT_NANOS(rocksdb.rocksdb_db_condition_wait_nanos.toInt()),
+        MERGE_OPERATOR_TIME_NANOS(rocksdb.rocksdb_merge_operator_time_nanos.toInt()),
+        READ_INDEX_BLOCK_NANOS(rocksdb.rocksdb_read_index_block_nanos.toInt()),
+        READ_FILTER_BLOCK_NANOS(rocksdb.rocksdb_read_filter_block_nanos.toInt()),
+        NEW_TABLE_BLOCK_ITER_NANOS(rocksdb.rocksdb_new_table_block_iter_nanos.toInt()),
+        NEW_TABLE_ITERATOR_NANOS(rocksdb.rocksdb_new_table_iterator_nanos.toInt()),
+        BLOCK_SEEK_NANOS(rocksdb.rocksdb_block_seek_nanos.toInt()),
+        FIND_TABLE_NANOS(rocksdb.rocksdb_find_table_nanos.toInt()),
+        BLOOM_MEMTABLE_HIT_COUNT(rocksdb.rocksdb_bloom_memtable_hit_count.toInt()),
+        BLOOM_MEMTABLE_MISS_COUNT(rocksdb.rocksdb_bloom_memtable_miss_count.toInt()),
+        BLOOM_SST_HIT_COUNT(rocksdb.rocksdb_bloom_sst_hit_count.toInt()),
+        BLOOM_SST_MISS_COUNT(rocksdb.rocksdb_bloom_sst_miss_count.toInt()),
+        KEY_LOCK_WAIT_TIME(rocksdb.rocksdb_key_lock_wait_time.toInt()),
+        KEY_LOCK_WAIT_COUNT(rocksdb.rocksdb_key_lock_wait_count.toInt()),
+        ENV_NEW_SEQUENTIAL_FILE_NANOS(rocksdb.rocksdb_env_new_sequential_file_nanos.toInt()),
+        ENV_NEW_RANDOM_ACCESS_FILE_NANOS(rocksdb.rocksdb_env_new_random_access_file_nanos.toInt()),
+        ENV_NEW_WRITABLE_FILE_NANOS(rocksdb.rocksdb_env_new_writable_file_nanos.toInt()),
+        ENV_REUSE_WRITABLE_FILE_NANOS(rocksdb.rocksdb_env_reuse_writable_file_nanos.toInt()),
+        ENV_NEW_RANDOM_RW_FILE_NANOS(rocksdb.rocksdb_env_new_random_rw_file_nanos.toInt()),
+        ENV_NEW_DIRECTORY_NANOS(rocksdb.rocksdb_env_new_directory_nanos.toInt()),
+        ENV_FILE_EXISTS_NANOS(rocksdb.rocksdb_env_file_exists_nanos.toInt()),
+        ENV_GET_CHILDREN_NANOS(rocksdb.rocksdb_env_get_children_nanos.toInt()),
+        ENV_GET_CHILDREN_FILE_ATTRIBUTES_NANOS(rocksdb.rocksdb_env_get_children_file_attributes_nanos.toInt()),
+        ENV_DELETE_FILE_NANOS(rocksdb.rocksdb_env_delete_file_nanos.toInt()),
+        ENV_CREATE_DIR_NANOS(rocksdb.rocksdb_env_create_dir_nanos.toInt()),
+        ENV_CREATE_DIR_IF_MISSING_NANOS(rocksdb.rocksdb_env_create_dir_if_missing_nanos.toInt()),
+        ENV_DELETE_DIR_NANOS(rocksdb.rocksdb_env_delete_dir_nanos.toInt()),
+        ENV_GET_FILE_SIZE_NANOS(rocksdb.rocksdb_env_get_file_size_nanos.toInt()),
+        ENV_GET_FILE_MODIFICATION_TIME_NANOS(rocksdb.rocksdb_env_get_file_modification_time_nanos.toInt()),
+        ENV_RENAME_FILE_NANOS(rocksdb.rocksdb_env_rename_file_nanos.toInt()),
+        ENV_LINK_FILE_NANOS(rocksdb.rocksdb_env_link_file_nanos.toInt()),
+        ENV_LOCK_FILE_NANOS(rocksdb.rocksdb_env_lock_file_nanos.toInt()),
+        ENV_UNLOCK_FILE_NANOS(rocksdb.rocksdb_env_unlock_file_nanos.toInt()),
+        ENV_NEW_LOGGER_NANOS(rocksdb.rocksdb_env_new_logger_nanos.toInt()),
+        GET_CPU_NANOS,
+        ITER_NEXT_CPU_NANOS,
+        ITER_PREV_CPU_NANOS,
+        ITER_SEEK_CPU_NANOS,
+        ENCRYPT_DATA_NANOS,
+        DECRYPT_DATA_NANOS,
+        NUMBER_ASYNC_SEEK(rocksdb.rocksdb_number_async_seek.toInt());
     }
 }
