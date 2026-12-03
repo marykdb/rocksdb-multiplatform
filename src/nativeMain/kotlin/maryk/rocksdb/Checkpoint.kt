@@ -15,39 +15,41 @@ internal constructor(
     private val owner: RocksDB,
 )
     : RocksObject() {
-    actual fun createCheckpoint(checkpointPath: String) {
+    actual fun createCheckpoint(checkpointPath: String) = owner.withLifecycleLock {
         checkOwningHandle()
         owner.checkOwningHandle()
         wrapWithErrorThrower { error ->
-            rocksdb_checkpoint_create(native, checkpointPath.checkedNativePath(), 1024u, error)
+            // Snapshot writes that may not have a WAL record, as RocksJava does.
+            rocksdb_checkpoint_create(native, checkpointPath.checkedNativePath(), 0u, error)
         }
     }
 
     actual fun exportColumnFamily(
         columnFamilyHandle: ColumnFamilyHandle,
         exportPath: String
-    ): ExportImportFilesMetaData {
+    ): ExportImportFilesMetaData = owner.withLifecycleLock {
         checkOwningHandle()
         owner.checkOwningHandle()
         owner.checkOpenColumnFamily(columnFamilyHandle)
         val metadata = Unit.wrapWithNullErrorThrower { error ->
             rocksdb_checkpoint_export_column_family(native, columnFamilyHandle.native, exportPath.checkedNativePath(), error)
         } ?: throw RocksDBException("Unable to export column family to $exportPath")
-        return ExportImportFilesMetaData(metadata)
+        ExportImportFilesMetaData(metadata)
     }
 
-    override fun close() {
+    override fun close() = owner.withLifecycleLock {
         if (tryClose()) {
             rocksdb_checkpoint_object_destroy(native)
+            owner.unregisterCheckpoint(this)
             super.close()
         }
     }
 }
 
-actual fun createCheckpoint(db: RocksDB): Checkpoint {
+actual fun createCheckpoint(db: RocksDB): Checkpoint = db.withLifecycleLock {
     db.checkOwningHandle()
     val native = Unit.wrapWithNullErrorThrower { error ->
         rocksdb_checkpoint_object_create(db.native, error)
     } ?: throw RocksDBException("Unable to create RocksDB checkpoint object")
-    return Checkpoint(native, db)
+    db.registerCheckpoint(Checkpoint(native, db))
 }

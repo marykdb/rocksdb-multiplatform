@@ -152,6 +152,13 @@ class DatabaseLifecycleNativeTest {
             repeat(8) { iteration ->
                 val db = openRocksDB(
                     options,
+                    createTestDBFolder("DatabaseLifecycleNativeTest_register_checkpoint_$iteration"),
+                )
+                raceCreation({ createCheckpoint(db) }, db::close)
+            }
+            repeat(8) { iteration ->
+                val db = openRocksDB(
+                    options,
                     createTestDBFolder("DatabaseLifecycleNativeTest_register_column_family_$iteration"),
                 )
                 raceCreation(

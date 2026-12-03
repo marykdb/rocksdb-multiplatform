@@ -304,6 +304,7 @@ internal constructor(
     private val borrowedIterators = mutableSetOf<RocksIterator>()
     private val borrowedTransactionLogIterators = mutableSetOf<TransactionLogIterator>()
     private val borrowedSnapshots = mutableSetOf<Snapshot>()
+    private val checkpoints = mutableSetOf<Checkpoint>()
     private val columnFamilyHandles = mutableSetOf<ColumnFamilyHandle>()
     actual fun setDBOptions(options: MutableDBOptions) = applyMutableDBOptions(options)
 
@@ -419,6 +420,7 @@ internal constructor(
                 invalidateBorrowedIterators()
                 invalidateBorrowedTransactionLogIterators()
                 releaseBorrowedSnapshotsLocked()
+                checkpoints.toList().forEach { it.close() }
                 invalidateColumnFamilyHandles()
                 closeDefaultReferences()
                 closeNativeDatabase()
@@ -461,6 +463,13 @@ internal constructor(
 
     internal fun registerBorrowedSnapshot(snapshot: Snapshot) {
         withLifecycleLock { borrowedSnapshots.add(snapshot) }
+    }
+
+    internal fun registerCheckpoint(checkpoint: Checkpoint): Checkpoint =
+        checkpoint.also { checkpoints += it }
+
+    internal fun unregisterCheckpoint(checkpoint: Checkpoint) {
+        checkpoints -= checkpoint
     }
 
     protected fun invalidateBorrowedIterators() {

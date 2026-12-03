@@ -60,6 +60,34 @@ class CheckPointTest {
     }
 
     @Test
+    fun checkpointIncludesWritesWithWalDisabled() {
+        val firstPath = createTestDBFolder("checkpoint-without-wal-first")
+        val secondPath = createTestDBFolder("checkpoint-without-wal-second")
+        val firstKey = byteArrayOf(0, -1)
+        val secondKey = byteArrayOf(-1, 0)
+        val value = byteArrayOf(3, 0, -1)
+        openRocksDB(createTestFolder()).use { db ->
+            WriteOptions().setDisableWAL(true).use { writes ->
+                createCheckpoint(db).use { checkpoint ->
+                    db.put(writes, firstKey, value)
+                    checkpoint.createCheckpoint(firstPath)
+                    db.delete(writes, firstKey)
+                    db.put(writes, secondKey, value)
+                    checkpoint.createCheckpoint(secondPath)
+                }
+            }
+        }
+        openReadOnlyRocksDB(firstPath).use { first ->
+            assertContentEquals(value, first[firstKey])
+            assertNull(first[secondKey])
+        }
+        openReadOnlyRocksDB(secondPath).use { second ->
+            assertNull(second[firstKey])
+            assertContentEquals(value, second[secondKey])
+        }
+    }
+
+    @Test
     fun exportColumnFamilyAndImport() {
         val sourcePath = createTestFolder()
         val targetPath = createTestDBFolder("CheckPointImportTarget")
