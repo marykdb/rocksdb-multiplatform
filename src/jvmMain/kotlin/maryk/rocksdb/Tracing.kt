@@ -42,19 +42,14 @@ private fun RocksDB.endFileTrace(writer: FileTraceWriter) {
     synchronized(fileTraceSessions) {
         if (fileTraceSessions[this] !== writer) return
         fileTraceSessions.remove(this)
-        var failure: Throwable? = null
-        try {
-            if (isOwningHandle()) endTrace()
-        } catch (error: Throwable) {
-            failure = error
+        val engineFailure = runCatching { if (isOwningHandle()) endTrace() }.exceptionOrNull()
+        val writeFailure = runCatching { writer.checkFailure() }.exceptionOrNull()
+        val closeFailure = runCatching { writer.closeWriter() }.exceptionOrNull()
+        val failure = engineFailure ?: writeFailure ?: closeFailure ?: return
+        for (error in listOfNotNull(writeFailure, closeFailure)) {
+            if (error !== failure) failure.addSuppressed(error)
         }
-        try {
-            writer.closeWriter()
-            writer.checkFailure()
-        } catch (error: Throwable) {
-            if (failure == null) failure = error else failure.addSuppressed(error)
-        }
-        failure?.let { throw it }
+        throw failure
     }
 }
 

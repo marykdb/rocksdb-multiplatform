@@ -62,6 +62,37 @@ class TracingCallbackTest {
         }
     }
     @Test
+    fun traceCloseReportsBothWriteAndCloseFailures() {
+        val path = createTestDBFolder("TracingCallbackTest_writeAndCloseFailure")
+        var failWrites = false
+        var closeCount = 0
+        val output = object : OutputStream() {
+            override fun write(value: Int) {
+                if (failWrites) throw IOException("trace record could not be written")
+            }
+
+            override fun close() {
+                closeCount++
+                throw IOException("trace stream could not be closed")
+            }
+        }
+
+        openRocksDB(path).use { db ->
+            val session = db.startFileTrace(TraceOptions(), output)
+            failWrites = true
+            db.put(byteArrayOf(1), byteArrayOf(2))
+
+            val failure = assertFailsWith<RocksDBException> { session.close() }
+            val messages = (listOf(failure) + failure.suppressed).mapNotNull { it.message }
+            assertTrue(messages.any { it.contains("trace record could not be written") })
+            assertTrue(messages.any { it.contains("trace stream could not be closed") })
+            session.close()
+            assertEquals(1, closeCount)
+            db.startFileTrace(TraceOptions(), ByteArrayOutputStream()).use { }
+        }
+    }
+
+    @Test
     fun droppedSessionKeepsTraceRegisteredUntilExplicitEnd() {
         val path = createTestDBFolder("TracingCallbackTest_droppedSession")
         val output = object : ByteArrayOutputStream() {
