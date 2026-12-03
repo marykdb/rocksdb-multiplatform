@@ -1,7 +1,12 @@
 package maryk.rocksdb
 
 /** Key and value arrays owned by this result, independently of the iterator and DB. */
-data class ScanEntry(val key: ByteArray, val value: ByteArray)
+data class ScanEntry(val key: ByteArray, val value: ByteArray) {
+    override fun equals(other: Any?): Boolean =
+        other is ScanEntry && key.contentEquals(other.key) && value.contentEquals(other.value)
+
+    override fun hashCode(): Int = 31 * key.contentHashCode() + value.contentHashCode()
+}
 
 /**
  * A bounded page of copied entries. [nextKey] is the inclusive first unread key,
@@ -9,7 +14,12 @@ data class ScanEntry(val key: ByteArray, val value: ByteArray)
  * direction, column family and snapshot. Without a shared snapshot, intervening
  * writes can change subsequent pages.
  */
-data class ScanPage(val entries: List<ScanEntry>, val nextKey: ByteArray?)
+data class ScanPage(val entries: List<ScanEntry>, val nextKey: ByteArray?) {
+    override fun equals(other: Any?): Boolean =
+        other is ScanPage && entries == other.entries && nextKey.contentEquals(other.nextKey)
+
+    override fun hashCode(): Int = 31 * entries.hashCode() + nextKey.contentHashCode()
+}
 
 /**
  * Reads at most [limit] entries in DB comparator order, or its reverse when

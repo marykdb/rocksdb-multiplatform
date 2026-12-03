@@ -23,6 +23,12 @@ actual class BloomFilter actual constructor(
         return newBloomPolicy(bitsPerKey)
     }
 
+    override fun equals(other: Any?): Boolean =
+        this === other || (other is BloomFilter && bitsPerKey == other.bitsPerKey)
+
+    override fun hashCode(): Int =
+        if (bitsPerKey == 0.0) 0.0.hashCode() else bitsPerKey.hashCode()
+
     override fun close() {
         if (tryClose()) {
             rocksdb_filterpolicy_destroy(native)

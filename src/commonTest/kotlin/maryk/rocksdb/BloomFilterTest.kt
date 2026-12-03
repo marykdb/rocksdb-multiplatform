@@ -4,6 +4,7 @@ import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -12,6 +13,19 @@ import kotlin.test.assertTrue
 class BloomFilterTest {
     init {
         loadRocksDBLibrary()
+    }
+
+    @Test
+    fun equivalentFiltersCompareByBitsPerKey() {
+        BloomFilter(9.9).use { filter ->
+            BloomFilter(9.9, false).use { equivalent ->
+                assertEquals(filter, equivalent)
+                assertTrue(equivalent in hashSetOf(filter))
+            }
+            BloomFilter(10.0).use { different ->
+                assertNotEquals(filter, different)
+            }
+        }
     }
 
     @Test

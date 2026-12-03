@@ -7,6 +7,29 @@ class BoundedScansTest {
     init { loadRocksDBLibrary() }
 
     @Test
+    fun repeatedPagesCompareByByteContent() {
+        openRocksDB(createTestDBFolder("scan-page-equality")).use { db ->
+            db.put(byteArrayOf(0, -1), byteArrayOf(7, 0))
+            db.put(byteArrayOf(1, 0), byteArrayOf())
+
+            val first = db.scanPage(1)
+            val same = db.scanPage(1)
+            assertEquals(first.entries.single(), same.entries.single())
+            assertEquals(first, same)
+            assertEquals(first.hashCode(), same.hashCode())
+            assertEquals("cached", mapOf(first to "cached")[same])
+
+            val finalPage = db.scanPage(1, startKey = first.nextKey)
+            assertEquals(finalPage, db.scanPage(1, startKey = same.nextKey))
+            assertNotEquals(first, first.copy(nextKey = null))
+            assertNotEquals(first, first.copy(nextKey = byteArrayOf(1, -1)))
+
+            db.put(byteArrayOf(0, -1), byteArrayOf(7, -1))
+            assertNotEquals(first, db.scanPage(1))
+        }
+    }
+
+    @Test
     fun forwardAndReversePaginationRespectBoundsAndReturnFirstUnreadKey() {
         openRocksDB(createTestDBFolder("scan-pages")).use { db ->
             repeat(10) { db.put(byteArrayOf(it.toByte()), byteArrayOf((it + 20).toByte())) }
