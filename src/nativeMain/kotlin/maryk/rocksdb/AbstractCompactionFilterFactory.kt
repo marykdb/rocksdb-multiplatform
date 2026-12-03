@@ -1,5 +1,3 @@
-@file:OptIn(UnsafeNumber::class)
-
 package maryk.rocksdb
 
 import cnames.structs.rocksdb_compactionfiltercontext_t
@@ -9,116 +7,62 @@ import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.StableRef
-import kotlinx.cinterop.UnsafeNumber
-import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.allocArray
+import kotlinx.cinterop.allocArrayOf
 import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.nativeHeap
 import kotlinx.cinterop.staticCFunction
-import kotlinx.cinterop.usePinned
-import maryk.asSizeT
 import maryk.toBoolean
-import platform.posix.memcpy
-import kotlin.concurrent.AtomicReference
 
-private val fallbackCompactionFilterFactoryName: CPointer<ByteVar> = run {
-    val nameBytes = "KotlinCompactionFilterFactory\u0000".encodeToByteArray()
-    val mem = nativeHeap.allocArray<ByteVar>(nameBytes.size)
-    nameBytes.usePinned { pinned ->
-        memcpy(mem, pinned.addressOf(0), nameBytes.size.asSizeT())
-    }
-    mem
-}
+private val fallbackCompactionFilterFactoryName =
+    nativeHeap.allocArrayOf("KotlinCompactionFilterFactory\u0000".encodeToByteArray())
 
 actual abstract class AbstractCompactionFilterFactory<T : AbstractCompactionFilter<*>> actual constructor() :
     RocksCallbackObject() {
-    private val pinnedName = AtomicReference<CPointer<ByteVar>?>(null)
-    private var stableRef: StableRef<AbstractCompactionFilterFactory<T>>? = null
+    actual abstract fun name(): String
 
-    private val nativeRef = lazy {
-        val ref = StableRef.create(this)
+    actual abstract fun createCompactionFilter(context: AbstractCompactionFilterContext): T
+
+    override fun close() = super.close()
+
+    internal fun createNativeCopy(): CPointer<rocksdb_compactionfilterfactory_t> {
+        checkOwningHandle()
+        // The C options setter takes ownership of an independent factory each time.
+        val registration = CompactionFilterFactoryRegistration(this)
+        val ref = StableRef.create(registration)
         try {
-            val created = rocksdb.rocksdb_compactionfilterfactory_create(
+            return rocksdb.rocksdb_compactionfilterfactory_create(
                 state = ref.asCPointer(),
                 destructor = staticCFunction(::compactionFilterFactoryDestructor),
                 create_compaction_filter = staticCFunction(::createCompactionFilterCallback),
                 name = staticCFunction(::compactionFilterFactoryNameCallback),
             ) ?: error("Unable to create RocksDB compaction filter factory")
-            stableRef = ref
-            created
         } catch (throwable: Throwable) {
+            registration.close()
             ref.dispose()
             throw throwable
         }
     }
+}
 
-    internal val native: CPointer<rocksdb_compactionfilterfactory_t>
-        get() = nativeRef.value
-
-    actual abstract fun name(): String
-
-    actual abstract fun createCompactionFilter(context: AbstractCompactionFilterContext): T
-
-    private fun pinnedName(): CPointer<ByteVar> {
-        pinnedName.value?.let { return it }
-        val nameBytes = (name() + "\u0000").encodeToByteArray()
-        val mem = nativeHeap.allocArray<ByteVar>(nameBytes.size)
-        nameBytes.usePinned { pinned ->
-            memcpy(mem, pinned.addressOf(0), nameBytes.size.asSizeT())
-        }
-        return if (pinnedName.compareAndSet(null, mem)) {
-            mem
-        } else {
-            nativeHeap.free(mem.rawValue)
-            requireNotNull(pinnedName.value) { "Compaction filter factory name was cleared while being initialized." }
-        }
+private class CompactionFilterFactoryRegistration(
+    val factory: AbstractCompactionFilterFactory<*>,
+) {
+    private val pinnedName = lazy {
+        nativeHeap.allocArrayOf((factory.name() + '\u0000').encodeToByteArray())
     }
 
-    internal fun namePointer(): CPointer<ByteVar> = pinnedName()
+    fun namePointer(): CPointer<ByteVar> = pinnedName.value
 
-    internal fun transferOwnershipToNative(): CPointer<rocksdb_compactionfilterfactory_t> {
-        checkOwningHandle()
-        val nativeHandle = native
-        check(disownHandle()) { "Compaction filter factory is already closed or registered." }
-        return nativeHandle
-    }
-
-    internal fun destroyFromNative() {
-        pinnedName.value?.let {
-            if (pinnedName.compareAndSet(it, null)) {
-                nativeHeap.free(it.rawValue)
-            }
-        }
-        tryCloseTransferred()
-    }
-
-    override fun close() {
-        if (tryClose()) {
-            destroyNativeState()
-            if (nativeRef.isInitialized()) {
-                rocksdb.rocksdb_compactionfilterfactory_destroy(native)
-            } else {
-                stableRef?.dispose()
-                stableRef = null
-            }
-            super.close()
-        }
-    }
-
-    private fun destroyNativeState() {
-        pinnedName.value?.let {
-            if (pinnedName.compareAndSet(it, null)) {
-                nativeHeap.free(it.rawValue)
-            }
-        }
+    fun close() {
+        if (pinnedName.isInitialized()) nativeHeap.free(pinnedName.value.rawValue)
     }
 }
 
 private fun compactionFilterFactoryDestructor(state: COpaquePointer?) {
     try {
-        state?.asStableRef<AbstractCompactionFilterFactory<*>>()?.let { stableRef ->
+        state?.asStableRef<CompactionFilterFactoryRegistration>()?.let { stableRef ->
             try {
-                stableRef.get().destroyFromNative()
+                stableRef.get().close()
             } finally {
                 stableRef.dispose()
             }
@@ -132,7 +76,7 @@ private fun createCompactionFilterCallback(
     context: CPointer<rocksdb_compactionfiltercontext_t>?,
 ): CPointer<rocksdb_compactionfilter_t>? {
     return try {
-        val factory = state?.asStableRef<AbstractCompactionFilterFactory<*>>()?.get()
+        val factory = state?.asStableRef<CompactionFilterFactoryRegistration>()?.get()?.factory
             ?: return null
         val fullCompaction = context?.let { rocksdb.rocksdb_compactionfiltercontext_is_full_compaction(it).toBoolean() } ?: false
         val manualCompaction = context?.let { rocksdb.rocksdb_compactionfiltercontext_is_manual_compaction(it).toBoolean() } ?: false
@@ -145,7 +89,7 @@ private fun createCompactionFilterCallback(
 
 private fun compactionFilterFactoryNameCallback(state: COpaquePointer?): CPointer<ByteVar>? {
     return try {
-        state?.asStableRef<AbstractCompactionFilterFactory<*>>()?.get()?.namePointer()
+        state?.asStableRef<CompactionFilterFactoryRegistration>()?.get()?.namePointer()
             ?: fallbackCompactionFilterFactoryName
     } catch (_: Throwable) {
         fallbackCompactionFilterFactoryName

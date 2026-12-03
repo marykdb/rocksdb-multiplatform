@@ -106,6 +106,32 @@ class ReadOptionsNativeTest {
     }
 
     @Test
+    fun oneTableFilterCanBeSharedAcrossReadOptions() {
+        val path = createTestDBFolder("ReadOptionsNativeTest_shared_filter")
+        openRocksDB(path).use { db ->
+            db.put(byteArrayOf(1), byteArrayOf(2))
+            FlushOptions().setWaitForFlush(true).use { db.flush(it) }
+            val filter = object : AbstractTableFilter() {
+                override fun filter(tableProperties: TableProperties): Boolean = false
+            }
+            ReadOptions().use { second ->
+                filter.use {
+                    ReadOptions().use { first ->
+                        first.setTableFilter(it)
+                        second.setTableFilter(it)
+                    }
+                }
+                db.newIterator(second).use { iterator ->
+                    iterator.seekToFirst()
+                    assertFalse(iterator.isValid())
+                    iterator.status()
+                }
+            }
+            assertContentEquals(byteArrayOf(2), db[byteArrayOf(1)])
+        }
+    }
+
+    @Test
     fun sstIteratorRejectsClosedBoundOwner() {
         val path = createTestDBFolder("ReadOptionsNativeTest_sst_bound_owner") + ".sst"
         Options().use { options ->

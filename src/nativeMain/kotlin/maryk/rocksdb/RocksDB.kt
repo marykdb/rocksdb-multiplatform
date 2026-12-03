@@ -391,7 +391,7 @@ internal constructor(
     }
 
     actual fun getName(): String {
-        checkOwningHandle()
+        checkOpenHandle()
         val name = rocksdb.rocksdb_get_name(native) ?: return ""
         return try {
             name.toKString()
@@ -528,9 +528,10 @@ internal constructor(
     }
 
     internal fun closeNonOwningReferences() {
-        closeDefaultReferences()
-        closeOwnedComparators()
-        clearRetainedReferences()
+        if (tryCloseBorrowed()) {
+            closeDefaultReferences()
+            clearRetainedReferences()
+        }
     }
 
     actual open fun closeE() {

@@ -49,5 +49,20 @@ expect enum class CompactionReason {
     kFlush,
 
     /** Compaction caused by external sst file ingestion */
-    kExternalSstIngestion;
+    kExternalSstIngestion,
+
+    /** Compaction triggered by the age of an SST file. */
+    kPeriodicCompaction,
+
+    /** Compaction that moves files to a different storage temperature. */
+    kChangeTemperature,
+
+    /** Compaction that forces garbage collection of blob files. */
+    kForcedBlobGC,
+
+    /** Compaction that expires files under the RoundRobin policy. */
+    kRoundRobinTtl,
+
+    /** Reported by RocksDB when refitting files to a different level. */
+    kRefitLevel;
 }

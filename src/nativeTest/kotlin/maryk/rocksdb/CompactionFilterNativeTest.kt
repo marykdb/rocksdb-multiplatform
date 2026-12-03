@@ -67,6 +67,43 @@ class CompactionFilterNativeTest {
         assertTrue(filterCount.value() > 0, "Expected RocksDB to invoke the factory-created filter callback")
     }
 
+    @Test
+    fun oneCompactionFilterFactoryCanBeSharedAcrossColumnFamilies() {
+        val factoryCount = ThreadSafeCounter()
+        val filterCount = ThreadSafeCounter()
+        val path = createTestDBFolder("CompactionFilterNativeTest_shared_factory")
+
+        ColumnFamilyOptions().use { defaultOptions ->
+            ColumnFamilyOptions().use { otherOptions ->
+                ThrowingCompactionFilterFactory(factoryCount, filterCount).use { factory ->
+                    defaultOptions.setCompactionFilterFactory(factory)
+                    otherOptions.setCompactionFilterFactory(factory)
+                    defaultOptions.setCompactionFilterFactory(factory)
+                }
+                val descriptors = listOf(
+                    ColumnFamilyDescriptor(defaultColumnFamily, defaultOptions),
+                    ColumnFamilyDescriptor("other".encodeToByteArray(), otherOptions),
+                )
+                val handles = mutableListOf<ColumnFamilyHandle>()
+                DBOptions().setCreateIfMissing(true).setCreateMissingColumnFamilies(true).use { options ->
+                    openRocksDB(options, path, descriptors, handles).use { db ->
+                        try {
+                            for ((index, handle) in handles.withIndex()) {
+                                writeCompactionInput(db, handle, "shared-$index")
+                                val callsBefore = factoryCount.value()
+                                db.compactRange(handle)
+                                assertTrue(factoryCount.value() > callsBefore)
+                            }
+                        } finally {
+                            handles.forEach { it.close() }
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(filterCount.value() > 0)
+    }
+
     private fun withDefaultColumnFamily(
         dbPath: String,
         columnFamilyOptions: ColumnFamilyOptions,

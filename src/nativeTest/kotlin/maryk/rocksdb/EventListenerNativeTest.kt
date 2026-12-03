@@ -2,9 +2,11 @@ package maryk.rocksdb
 
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.memScoped
+import kotlin.concurrent.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertContentEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
@@ -19,6 +21,21 @@ class EventListenerNativeTest {
     }
 
     @Test
+    fun nativeEventReasonsUseTheEngineValues() {
+        assertEquals(CompactionReason.kFilesMarkedForCompaction, compactionReasonFromValue(10u))
+        assertEquals(CompactionReason.kBottommostFiles, compactionReasonFromValue(11u))
+        assertEquals(CompactionReason.kTtl, compactionReasonFromValue(12u))
+        assertEquals(CompactionReason.kFlush, compactionReasonFromValue(13u))
+        assertEquals(CompactionReason.kExternalSstIngestion, compactionReasonFromValue(14u))
+        assertEquals(CompactionReason.kPeriodicCompaction, compactionReasonFromValue(15u))
+        assertEquals(CompactionReason.kChangeTemperature, compactionReasonFromValue(16u))
+        assertEquals(CompactionReason.kForcedBlobGC, compactionReasonFromValue(17u))
+        assertEquals(CompactionReason.kRoundRobinTtl, compactionReasonFromValue(18u))
+        assertEquals(CompactionReason.kRefitLevel, compactionReasonFromValue(19u))
+        assertEquals(FlushReason.MEMTABLE_MAX_RANGE_DELETIONS, flushReasonFromValue(15))
+    }
+
+    @Test
     fun backgroundErrorCallbackDecodesBorrowedStatusMessage() = memScoped {
         val status = decodeBackgroundErrorStatus("[5|4] background write failed".cstr.ptr)
 
@@ -26,6 +43,32 @@ class EventListenerNativeTest {
         assertEquals(StatusCode.IOError, status.getCode())
         assertEquals(StatusSubCode.NoSpace, status.getSubCode())
         assertEquals("background write failed", status.getState())
+    }
+
+    @Test
+    fun oneEventListenerCanBeSharedAcrossDatabaseOptions() {
+        val flushes = ThreadSafeCounter()
+        val listener = object : EventListener() {
+            override fun onFlushCompletedEvent(db: RocksDB, flushJobInfo: FlushJobInfo) {
+                flushes.increment()
+            }
+        }
+        Options().setCreateIfMissing(true).use { first ->
+            Options().setCreateIfMissing(true).use { second ->
+                listener.use {
+                    first.addEventListener(it)
+                    second.addEventListener(it)
+                }
+                for ((index, options) in listOf(first, second).withIndex()) {
+                    val path = createTestDBFolder("EventListenerNativeTest_shared_$index")
+                    openRocksDB(options, path).use { db ->
+                        db.put(byteArrayOf(1), byteArrayOf(2))
+                        FlushOptions().setWaitForFlush(true).setListenerWait(true).use { db.flush(it) }
+                    }
+                    assertEquals(index + 1, flushes.value())
+                }
+            }
+        }
     }
 
     @Test
@@ -82,6 +125,7 @@ class EventListenerNativeTest {
         val dbPath = createTestDBFolder("EventListenerNativeTest_flush_callback")
         val beginCount = ThreadSafeCounter()
         val completedCount = ThreadSafeCounter()
+        val callbackDatabase = AtomicReference<RocksDB?>(null)
 
         val listener = object : EventListener() {
             override fun onFlushBeginEvent(db: RocksDB, flushJobInfo: FlushJobInfo) {
@@ -93,6 +137,9 @@ class EventListenerNativeTest {
             }
 
             override fun onFlushCompletedEvent(db: RocksDB, flushJobInfo: FlushJobInfo) {
+                assertEquals(dbPath, db.getName())
+                assertTrue(db.getLongProperty("rocksdb.num-entries-active-mem-table") >= 0)
+                callbackDatabase.value = db
                 assertEquals("default", flushJobInfo.columnFamilyName())
                 assertTrue(flushJobInfo.filePath().isNotEmpty())
                 assertTrue(flushJobInfo.largestSeqno() >= flushJobInfo.smallestSeqno())
@@ -117,6 +164,8 @@ class EventListenerNativeTest {
 
         assertTrue(beginCount.value() > 0, "flush-begin callback should be invoked")
         assertTrue(completedCount.value() > 0, "flush-completed callback should be invoked")
+        val expiredDatabase = assertNotNull(callbackDatabase.value)
+        assertFailsWith<IllegalStateException> { expiredDatabase.getName() }
     }
 
     @Test

@@ -17,6 +17,7 @@ expect enum class FlushReason {
     ERROR_RECOVERY_RETRY_FLUSH,
     WAL_FULL,
     CATCH_UP_AFTER_ERROR_RECOVERY,
+    MEMTABLE_MAX_RANGE_DELETIONS,
 }
 
 /** Encoded value used by RocksDB internals. */

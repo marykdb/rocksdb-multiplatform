@@ -282,7 +282,7 @@ actual class ColumnFamilyOptions private constructor(
         compactionFilterFactory: AbstractCompactionFilterFactory<out AbstractCompactionFilter<*>>
     ): ColumnFamilyOptions {
         checkOwningHandle()
-        val nativeFactory = compactionFilterFactory.transferOwnershipToNative()
+        val nativeFactory = compactionFilterFactory.createNativeCopy()
         rocksdb_options_set_compaction_filter_factory(native, nativeFactory)
         this.compactionFilterFactory = compactionFilterFactory
         return this

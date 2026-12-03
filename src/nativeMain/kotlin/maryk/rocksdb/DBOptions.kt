@@ -164,15 +164,13 @@ import rocksdb.rocksdb_options_set_env
 
 actual fun DBOptions.addEventListener(listener: EventListener): DBOptions {
     checkOwningHandle()
-    check(listener.disownHandle()) { "EventListener is already closed or registered." }
-    rocksdb_options_add_eventlistener(native, listener.native)
+    rocksdb_options_add_eventlistener(native, listener.createNativeCopy())
     return this
 }
 
 actual fun Options.addEventListener(listener: EventListener): Options {
     checkOwningHandle()
-    check(listener.disownHandle()) { "EventListener is already closed or registered." }
-    rocksdb_options_add_eventlistener(native, listener.native)
+    rocksdb_options_add_eventlistener(native, listener.createNativeCopy())
     return this
 }
 

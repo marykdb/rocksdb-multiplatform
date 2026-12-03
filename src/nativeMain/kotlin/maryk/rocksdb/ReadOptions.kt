@@ -3,6 +3,7 @@
 package maryk.rocksdb
 
 import cnames.structs.rocksdb_readoptions_t
+import cnames.structs.rocksdb_table_filter_t
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.UnsafeNumber
@@ -51,6 +52,7 @@ import rocksdb.rocksdb_readoptions_set_verify_checksums
 import rocksdb.rocksdb_readoptions_set_iterate_upper_bound
 import rocksdb.rocksdb_readoptions_set_iterate_lower_bound
 import rocksdb.rocksdb_readoptions_set_table_filter
+import rocksdb.rocksdb_table_filter_destroy
 import kotlin.experimental.ExperimentalNativeApi
 import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.nativeHeap
@@ -63,13 +65,13 @@ actual class ReadOptions private constructor(val native: CPointer<rocksdb_readop
     private var snapshot: Snapshot? = null
     private var upperBound: BoundBuffer? = null
     private var lowerBound: BoundBuffer? = null
-    internal var tableFilterRef: AbstractTableFilter? = null
+    private var tableFilterRegistration: TableFilterRegistration? = null
     private val borrowedIterators = mutableSetOf<AbstractRocksIterator<*>>()
     private val iteratorRegistryGuard = NativeLifecycleGuard()
 
     internal fun registerBorrowedIterator(iterator: AbstractRocksIterator<*>): Boolean {
         // Primitive options are copied by the engine. These resources are borrowed.
-        if (upperBound == null && lowerBound == null && tableFilterRef == null) return false
+        if (upperBound == null && lowerBound == null && tableFilterRegistration == null) return false
         iteratorRegistryGuard.withLock { borrowedIterators += iterator }
         return true
     }
@@ -98,12 +100,30 @@ actual class ReadOptions private constructor(val native: CPointer<rocksdb_readop
             upperBound = null
             lowerBound?.free()
             lowerBound = null
-            tableFilterRef?.closeFromReadOptions()
-            tableFilterRef = null
             snapshot = null
             rocksdb_readoptions_destroy(native)
+            tableFilterRegistration?.close()
+            tableFilterRegistration = null
             super.close()
         }
+    }
+
+    internal fun attachTableFilter(tableFilter: AbstractTableFilter): ReadOptions {
+        checkOwningHandle()
+        val previous = tableFilterRegistration
+        if (previous?.filter === tableFilter) return this
+
+        val registration = TableFilterRegistration(tableFilter, tableFilter.createNativeCopy())
+        try {
+            invalidateBorrowedIterators()
+            rocksdb_readoptions_set_table_filter(native, registration.native)
+        } catch (failure: Throwable) {
+            registration.close()
+            throw failure
+        }
+        tableFilterRegistration = registration
+        previous?.close()
+        return this
     }
 
     actual fun verifyChecksums(): Boolean {
@@ -382,16 +402,11 @@ private fun AbstractSlice<*>.copyBytes(): ByteArray = when (this) {
     }
 }
 
-actual fun ReadOptions.setTableFilter(tableFilter: AbstractTableFilter): ReadOptions {
-    checkOwningHandle()
-    if (tableFilterRef === tableFilter) {
-        return this
-    }
-    val previous = tableFilterRef
-    tableFilter.transferOwnershipToReadOptions()
-    invalidateBorrowedIterators()
-    this.tableFilterRef = tableFilter
-    rocksdb_readoptions_set_table_filter(native, tableFilter.native)
-    previous?.closeFromReadOptions()
-    return this
+private class TableFilterRegistration(
+    val filter: AbstractTableFilter,
+    val native: CPointer<rocksdb_table_filter_t>,
+) {
+    fun close() = rocksdb_table_filter_destroy(native)
 }
+
+actual fun ReadOptions.setTableFilter(tableFilter: AbstractTableFilter): ReadOptions = attachTableFilter(tableFilter)

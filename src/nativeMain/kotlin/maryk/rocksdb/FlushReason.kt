@@ -15,7 +15,8 @@ actual enum class FlushReason(internal val id: Byte) {
     ERROR_RECOVERY(0x0b),
     ERROR_RECOVERY_RETRY_FLUSH(0x0c),
     WAL_FULL(0x0d),
-    CATCH_UP_AFTER_ERROR_RECOVERY(0x0e);
+    CATCH_UP_AFTER_ERROR_RECOVERY(0x0e),
+    MEMTABLE_MAX_RANGE_DELETIONS(0x0f);
 }
 
 actual fun FlushReason.value(): Byte = id

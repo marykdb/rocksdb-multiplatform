@@ -1,6 +1,9 @@
 package maryk.rocksdb
 
-/** Receives callbacks for background RocksDB operations. */
+/**
+ * Receives callbacks for background RocksDB operations.
+ * A database supplied to a callback is borrowed for the duration of that callback.
+ */
 expect abstract class EventListener : RocksCallbackObject {
     /** Invoked before a flush job starts. */
     open fun onFlushBeginEvent(db: RocksDB, flushJobInfo: FlushJobInfo)

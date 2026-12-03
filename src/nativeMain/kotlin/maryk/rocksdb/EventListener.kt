@@ -28,15 +28,13 @@ import maryk.toCheckedLong
 import platform.posix.size_t
 import platform.posix.size_tVar
 import rocksdb.rocksdb_eventlistener_create
-import rocksdb.rocksdb_eventlistener_destroy
 
 actual abstract class EventListener : RocksCallbackObject() {
-    internal val native: CPointer<rocksdb_eventlistener_t>
-    private val stableRef = StableRef.create(this)
-
-    init {
-        try {
-            native = rocksdb_eventlistener_create(
+    internal fun createNativeCopy(): CPointer<rocksdb_eventlistener_t> {
+        checkOwningHandle()
+        val stableRef = StableRef.create(this)
+        val listener = try {
+            rocksdb_eventlistener_create(
                 stableRef.asCPointer(),
                 staticCFunction(::eventListenerDestructor),
                 staticCFunction(::eventListenerOnFlushBegin),
@@ -50,15 +48,16 @@ actual abstract class EventListener : RocksCallbackObject() {
                 staticCFunction(::eventListenerOnStallConditionsChanged),
                 staticCFunction(::eventListenerOnMemTableSealed)
             ) ?: error("Failed to allocate RocksDB event listener")
-            rocksdb.rocksdb_eventlistener_set_extended_callbacks(
-                native, staticCFunction(::eventListenerOnExtendedEvent),
-                staticCFunction(::eventListenerShouldNotifyFileIO),
-                staticCFunction(::eventListenerOnRecoveryBegin),
-            )
         } catch (throwable: Throwable) {
             stableRef.dispose()
             throw throwable
         }
+        rocksdb.rocksdb_eventlistener_set_extended_callbacks(
+            listener, staticCFunction(::eventListenerOnExtendedEvent),
+            staticCFunction(::eventListenerShouldNotifyFileIO),
+            staticCFunction(::eventListenerOnRecoveryBegin),
+        )
+        return listener
     }
 
     actual open fun onFlushBeginEvent(db: RocksDB, flushJobInfo: FlushJobInfo) {}
@@ -94,13 +93,7 @@ actual abstract class EventListener : RocksCallbackObject() {
 
     actual open fun onErrorRecoveryBeginEvent(reason: BackgroundErrorReason, backgroundError: Status): Boolean = true
 
-
-    override fun close() {
-        if (tryClose()) {
-            rocksdb_eventlistener_destroy(native)
-            super.close()
-        }
-    }
+    override fun close() = super.close()
 }
 
 private fun eventListenerDestructor(state: COpaquePointer?) {
@@ -251,7 +244,7 @@ private fun eventListenerOnMemTableSealed(
 
 private fun wrapDb(native: CPointer<rocksdb_t>): RocksDB {
     val db = RocksDB(native)
-    db.disownHandle()
+    db.borrowHandle()
     return db
 }
 
