@@ -69,9 +69,11 @@ class CompactionAgeTest {
                 assertContentEquals(byteArrayOf(2), db.get(byteArrayOf(1)))
             }
         }
-        parseMutableColumnFamilyOptions("ttl=-2;periodic_compaction_seconds=-2").use { builder ->
-            assertEquals(engineDefaultCompactionAgeSeconds, builder.ttl())
-            assertEquals(engineDefaultCompactionAgeSeconds, builder.periodicCompactionSeconds())
+        for (marker in listOf("-2", "18446744073709551614")) {
+            parseMutableColumnFamilyOptions("ttl=$marker;periodic_compaction_seconds=$marker").use { builder ->
+                assertEquals(engineDefaultCompactionAgeSeconds, builder.ttl())
+                assertEquals(engineDefaultCompactionAgeSeconds, builder.periodicCompactionSeconds())
+            }
         }
     }
 }

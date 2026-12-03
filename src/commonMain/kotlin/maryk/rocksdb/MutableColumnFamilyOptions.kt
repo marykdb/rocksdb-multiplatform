@@ -5,6 +5,10 @@ expect class MutableColumnFamilyOptions : AbstractMutableOptions
 
 expect fun mutableColumnFamilyOptionsBuilder(): MutableColumnFamilyOptionsBuilder
 
+/**
+ * Parses mutable column-family options using the literals supported by [parseMutableDBOptions].
+ * TTL and periodic compaction also accept RocksDB's serialized default-age marker.
+ */
 expect fun parseMutableColumnFamilyOptions(
     str: String,
     ignoreUnknown: Boolean = false

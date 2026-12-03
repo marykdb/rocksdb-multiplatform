@@ -52,9 +52,7 @@ internal fun effectiveOptionSnapshot(source: String, keys: Set<String>): Map<Str
         val key = entry.substring(0, equals).trim()
         if (key in keys) {
             val value = entry.substring(equals + 1).trim()
-            result[key] = if ((key == "ttl" || key == "periodic_compaction_seconds") &&
-                value == "18446744073709551614"
-            ) "-2" else value
+            result[key] = normalizeCompactionAgeOptionValue(key, value)
         }
     }
     source.forEachIndexed { index, c ->

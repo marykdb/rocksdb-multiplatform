@@ -5,6 +5,10 @@ expect class MutableDBOptions : AbstractMutableOptions
 
 expect fun mutableDBOptionsBuilder(): MutableDBOptionsBuilder
 
+/**
+ * Parses a RocksDB mutable DB options string. Boolean values can use `true`, `false`, `0` or `1`.
+ * Scalar integer options accept binary `k`, `m`, `g` and `t` suffixes within the option's range.
+ */
 expect fun parseMutableDBOptions(
     str: String,
     ignoreUnknown: Boolean = false

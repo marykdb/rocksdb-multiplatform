@@ -12,6 +12,40 @@ class LiveOptionsTest {
     init { loadRocksDBLibrary() }
 
     @Test
+    fun engineBooleansAndSizeSuffixesAreApplied() {
+        openRocksDB(createTestDBFolder("LiveOptionsTest_numeric_booleans")).use { db ->
+            parseMutableDBOptions(
+                "strict_bytes_per_sync=0; max_background_jobs=1; max_open_files=1k; strict_bytes_per_sync = 1",
+            ).use { builder ->
+                assertEquals(1, builder.maxBackgroundJobs())
+                assertEquals(1024, builder.maxOpenFiles())
+                assertTrue(builder.strictBytesPerSync())
+                builder.build().use { db.setDBOptions(it) }
+            }
+            parseMutableColumnFamilyOptions(
+                "unknown_option={a=1;disable_auto_compactions=0}; disable_auto_compactions=1;" +
+                    "enable_blob_files=0; write_buffer_size=2M",
+                ignoreUnknown = true,
+            ).use { builder ->
+                assertTrue(builder.disableAutoCompactions())
+                assertFalse(builder.enableBlobFiles())
+                assertEquals(2 * 1024 * 1024L, builder.writeBufferSize())
+                builder.build().use { db.setOptions(it) }
+            }
+            assertEquals("true", db.effectiveDBOptions()["strict_bytes_per_sync"])
+            assertEquals("1024", db.effectiveDBOptions()["max_open_files"])
+            assertEquals("true", db.effectiveColumnFamilyOptions()["disable_auto_compactions"])
+            assertEquals("2097152", db.effectiveColumnFamilyOptions()["write_buffer_size"])
+
+            parseMutableColumnFamilyOptions("disable_auto_compactions=0").use { builder ->
+                assertFalse(builder.disableAutoCompactions())
+                builder.build().use { db.setOptions(it) }
+            }
+            assertEquals("false", db.effectiveColumnFamilyOptions()["disable_auto_compactions"])
+        }
+    }
+
+    @Test
     fun dbUpdatesOnlyApplyExplicitValuesAndSnapshotsDoNotFollowBuilderChanges() {
         val path = createTestDBFolder("LiveOptionsTest_database")
         Options().setCreateIfMissing(true).setMaxOpenFiles(123).setBytesPerSync(8192).use { options ->
