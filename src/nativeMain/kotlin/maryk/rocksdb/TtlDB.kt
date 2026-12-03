@@ -99,6 +99,10 @@ actual fun openTtlDB(
     require(columnFamilyDescriptors.isNotEmpty()) { "columnFamilyDescriptors must not be empty" }
     options.checkOwningHandle()
     columnFamilyDescriptors.forEach { it.getOptions().checkOwningHandle() }
+    val defaultFamilyName = defaultColumnFamily
+    require(columnFamilyDescriptors.any { it.getName().contentEquals(defaultFamilyName) }) {
+        "Default column family descriptor should always be included"
+    }
     memScoped {
         val retainedReferences = options.retainedNativeReferences() +
             columnFamilyDescriptors.flatMap { it.getOptions().retainedNativeReferences() }

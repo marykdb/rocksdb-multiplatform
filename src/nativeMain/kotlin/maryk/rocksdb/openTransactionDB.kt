@@ -29,7 +29,8 @@ actual fun openTransactionDB(
     dbOptions.checkOwningHandle()
     transactionDbOptions.checkOwningHandle()
     columnFamilyDescriptors.forEach { it.getOptions().checkOwningHandle() }
-    if (columnFamilyDescriptors.find { it.getName().contentEquals(defaultColumnFamily) } == null) {
+    val defaultFamilyName = defaultColumnFamily
+    if (columnFamilyDescriptors.none { it.getName().contentEquals(defaultFamilyName) }) {
         throw IllegalArgumentException("Default column family descriptor should always be included")
     }
 

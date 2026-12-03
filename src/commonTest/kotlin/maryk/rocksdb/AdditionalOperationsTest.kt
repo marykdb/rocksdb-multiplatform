@@ -4,6 +4,7 @@ import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -89,6 +90,9 @@ class AdditionalOperationsTest {
                 val originalCF = db.effectiveColumnFamilyOptions()
                 assertEquals("123", originalDB["max_open_files"])
                 assertEquals("4194304", originalCF["write_buffer_size"])
+                db.getDefaultColumnFamily().use { defaultFamily ->
+                    assertEquals(originalCF, db.effectiveColumnFamilyOptions(defaultFamily))
+                }
                 assertFalse("compression" in originalCF)
                 assertFalse("blob_compression_type" in originalCF)
                 mutableDBOptionsBuilder().use { builder ->
@@ -104,6 +108,23 @@ class AdditionalOperationsTest {
                         assertEquals("2097152", db.effectiveColumnFamilyOptions(cf)["write_buffer_size"])
                         assertEquals("4194304", db.effectiveColumnFamilyOptions()["write_buffer_size"])
                         assertEquals("4194304", originalCF["write_buffer_size"])
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun effectiveColumnFamilyOptionsRejectOtherDatabases() {
+        openRocksDB(createTestDBFolder("AdditionalOperationsTest_options_owner")).use { db ->
+            openRocksDB(createTestDBFolder("AdditionalOperationsTest_options_other")).use { other ->
+                other.getDefaultColumnFamily().use { defaultFamily ->
+                    assertFailsWith<IllegalArgumentException> { db.effectiveColumnFamilyOptions(defaultFamily) }
+                }
+                ColumnFamilyOptions().use { options ->
+                    val descriptor = ColumnFamilyDescriptor("other".encodeToByteArray(), options)
+                    other.createColumnFamily(descriptor).use { family ->
+                        assertFailsWith<IllegalArgumentException> { db.effectiveColumnFamilyOptions(family) }
                     }
                 }
             }

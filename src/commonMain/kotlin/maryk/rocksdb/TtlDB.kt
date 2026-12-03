@@ -12,6 +12,7 @@ expect fun openTtlDB(options: Options, dbPath: String): TtlDB
 
 expect fun openTtlDB(options: Options, dbPath: String, ttl: Int, readOnly: Boolean): TtlDB
 
+/** Opens a TTL database with the default family included and one TTL per descriptor. */
 expect fun openTtlDB(
     options: DBOptions,
     dbPath: String,

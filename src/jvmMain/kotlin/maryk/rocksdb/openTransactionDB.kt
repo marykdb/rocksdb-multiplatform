@@ -8,7 +8,9 @@ actual fun openTransactionDB(
     columnFamilyDescriptors: List<ColumnFamilyDescriptor>,
     columnFamilyHandles: MutableList<ColumnFamilyHandle>
 ): TransactionDB =
-    org.rocksdb.TransactionDB.open(dbOptions, transactionDbOptions, path, columnFamilyDescriptors, columnFamilyHandles)
+    openWithColumnFamilyHandles(columnFamilyHandles) { handles ->
+        org.rocksdb.TransactionDB.open(dbOptions, transactionDbOptions, path, columnFamilyDescriptors, handles)
+    }
 
 @Throws(RocksDBException::class)
 actual fun openTransactionDB(

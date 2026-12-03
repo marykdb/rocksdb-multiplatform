@@ -15,11 +15,6 @@ actual fun openTtlDB(
     columnFamilyHandles: MutableList<ColumnFamilyHandle>,
     ttlValues: List<Int>,
     readOnly: Boolean
-): TtlDB = org.rocksdb.TtlDB.open(
-    options,
-    dbPath,
-    columnFamilyDescriptors,
-    columnFamilyHandles,
-    ttlValues,
-    readOnly
-)
+): TtlDB = openWithColumnFamilyHandles(columnFamilyHandles) { handles ->
+    org.rocksdb.TtlDB.open(options, dbPath, columnFamilyDescriptors, handles, ttlValues, readOnly)
+}

@@ -25,6 +25,18 @@ class RocksDBTest {
     private fun createTestFolder() = createTestDBFolder("RocksDBTest")
 
     @Test
+    fun defaultColumnFamilyNameCanBeEditedWithoutChangingOtherCalls() {
+        val name = defaultColumnFamily
+        val original = name.copyOf()
+        try {
+            name[0] = 'x'.code.toByte()
+            assertContentEquals(original, defaultColumnFamily)
+        } finally {
+            original.copyInto(name)
+        }
+    }
+
+    @Test
     fun open() {
         openRocksDB(createTestFolder()).use { db ->
             assertNotNull(db)

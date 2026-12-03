@@ -124,7 +124,8 @@ import rocksdb.rocksdb_try_catch_up_with_primary
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.math.min
 
-actual val defaultColumnFamily = "default".encodeToByteArray()
+private val defaultColumnFamilyName = "default".encodeToByteArray()
+actual val defaultColumnFamily: ByteArray get() = defaultColumnFamilyName.copyOf()
 actual val rocksDBNotFound = -1
 
 private inline fun <T> CPointer<rocksdb_pinnableslice_t>.usePinnedSlice(block: (CPointer<rocksdb_pinnableslice_t>) -> T): T {

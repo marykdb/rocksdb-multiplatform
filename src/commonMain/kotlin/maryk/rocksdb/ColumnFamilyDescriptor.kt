@@ -1,5 +1,6 @@
 package maryk.rocksdb
 
+/** Descriptors compare by name bytes and the identity of their assigned options. */
 expect class ColumnFamilyDescriptor(
     columnFamilyName: ByteArray,
     columnFamilyOptions: ColumnFamilyOptions

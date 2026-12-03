@@ -9,9 +9,121 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class ColumnFamilyTest {
     private fun createTestFolder() = createTestDBFolder("ColumnFamilyTest")
+
+    @Test
+    fun ttlOpenRequiresADefaultColumnFamilyDescriptor() {
+        val path = createTestFolder()
+        val handles = mutableListOf<ColumnFamilyHandle>()
+        DBOptions().setCreateIfMissing(true).setCreateMissingColumnFamilies(true).use { options ->
+            ColumnFamilyOptions().use { familyOptions ->
+                val named = ColumnFamilyDescriptor("other".encodeToByteArray(), familyOptions)
+                assertFailsWith<IllegalArgumentException> {
+                    openTtlDB(options, path, listOf(named), handles, listOf(0), false).close()
+                }
+                assertTrue(handles.isEmpty())
+
+                val default = ColumnFamilyDescriptor(defaultColumnFamily, familyOptions)
+                openTtlDB(options, path, listOf(named, default), handles, listOf(0, 0), false).use { db ->
+                    assertEquals(2, handles.size)
+                    db.put(byteArrayOf(1), byteArrayOf(2))
+                    assertContentEquals(byteArrayOf(2), db.get(handles[1], byteArrayOf(1)))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun openingWithExistingOutputHandlesPreservesTheirOriginalDatabase() {
+        openRocksDB(createTestFolder()).use { first ->
+            ColumnFamilyOptions().use { familyOptions ->
+                val firstDescriptor = ColumnFamilyDescriptor("existing".encodeToByteArray(), familyOptions)
+                first.createColumnFamily(firstDescriptor).use { existing ->
+                    val default = listOf(ColumnFamilyDescriptor(defaultColumnFamily, familyOptions))
+                    DBOptions().setCreateIfMissing(true).use { options ->
+                        TransactionDBOptions().use { transactions ->
+                            val openers: List<(MutableList<ColumnFamilyHandle>) -> RocksDB> = listOf(
+                                { openRocksDB(options, createTestFolder(), default, it) },
+                                { openTransactionDB(options, transactions, createTestFolder(), default, it) },
+                                { openOptimisticTransactionDB(options, createTestFolder(), default, it) },
+                                { openTtlDB(options, createTestFolder(), default, it, listOf(0), false) },
+                            )
+                            for (open in openers) {
+                                val handles = mutableListOf(existing)
+                                open(handles).use { second ->
+                                    assertEquals(2, handles.size)
+                                    assertSame(existing, handles.first())
+                                    assertEquals(0, second.getDefaultColumnFamily().getID())
+                                    assertContentEquals(defaultColumnFamily, handles.last().getName())
+                                }
+                                assertTrue(existing.isOwningHandle())
+                            }
+                            first.put(existing, byteArrayOf(1), byteArrayOf(2))
+                            assertContentEquals(byteArrayOf(2), first.get(existing, byteArrayOf(1)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun failedHandlePublicationClosesTheNewDatabaseAndRemovesPartialOutput() {
+        val path = createTestFolder()
+        val entries = mutableListOf<ColumnFamilyHandle>()
+        val output = object : MutableList<ColumnFamilyHandle> by entries {
+            override fun add(element: ColumnFamilyHandle): Boolean {
+                if (entries.isNotEmpty()) return false
+                return entries.add(element)
+            }
+        }
+
+        ColumnFamilyOptions().use { familyOptions ->
+            val descriptors = listOf(
+                ColumnFamilyDescriptor(defaultColumnFamily, familyOptions),
+                ColumnFamilyDescriptor("other".encodeToByteArray(), familyOptions),
+            )
+            DBOptions().setCreateIfMissing(true).setCreateMissingColumnFamilies(true).use { options ->
+                assertFailsWith<IllegalStateException> {
+                    openRocksDB(options, path, descriptors, output).close()
+                }
+                assertTrue(entries.isEmpty())
+
+                val freshHandles = mutableListOf<ColumnFamilyHandle>()
+                openRocksDB(options, path, descriptors, freshHandles).use {
+                    assertEquals(2, freshHandles.size)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun failureReadingOutputSizeDoesNotLeaveDatabaseLocked() {
+        val path = createTestFolder()
+        val failure = IllegalStateException("Output list size is unavailable")
+        val output = object : MutableList<ColumnFamilyHandle> by mutableListOf() {
+            override val size: Int get() = throw failure
+        }
+
+        ColumnFamilyOptions().use { familyOptions ->
+            val descriptors = listOf(ColumnFamilyDescriptor(defaultColumnFamily, familyOptions))
+            DBOptions().setCreateIfMissing(true).use { options ->
+                val thrown = assertFailsWith<IllegalStateException> {
+                    openRocksDB(options, path, descriptors, output).close()
+                }
+                assertSame(failure, thrown)
+
+                val handles = mutableListOf<ColumnFamilyHandle>()
+                openRocksDB(options, path, descriptors, handles).use {
+                    assertEquals(1, handles.size)
+                }
+            }
+        }
+    }
 
     @Test
     fun columnFamilyDescriptorName() {
@@ -20,6 +132,21 @@ class ColumnFamilyTest {
         ColumnFamilyOptions().use { cfOptions ->
             val cfDescriptor = ColumnFamilyDescriptor(cfName, cfOptions)
             assertContentEquals(cfName, cfDescriptor.getName())
+        }
+    }
+
+    @Test
+    fun descriptorEqualityUsesNameBytesAndAssignedOptions() {
+        val name = byteArrayOf(4, 0, -1)
+        ColumnFamilyOptions().use { options ->
+            ColumnFamilyOptions().use { otherOptions ->
+                val descriptor = ColumnFamilyDescriptor(name, options)
+                val sameFamily = ColumnFamilyDescriptor(name.copyOf(), options)
+                assertEquals(descriptor, sameFamily)
+                assertTrue(sameFamily in hashSetOf(descriptor))
+                assertNotEquals(descriptor, ColumnFamilyDescriptor(name, otherOptions))
+                assertNotEquals(descriptor, ColumnFamilyDescriptor(byteArrayOf(4, 0, 1), options))
+            }
         }
     }
 

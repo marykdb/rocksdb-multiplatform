@@ -7,7 +7,9 @@ actual fun openOptimisticTransactionDB(
     columnFamilyDescriptors: List<ColumnFamilyDescriptor>,
     columnFamilyHandles: MutableList<ColumnFamilyHandle>
 ): OptimisticTransactionDB =
-    org.rocksdb.OptimisticTransactionDB.open(dbOptions, path, columnFamilyDescriptors, columnFamilyHandles)
+    openWithColumnFamilyHandles(columnFamilyHandles) { handles ->
+        org.rocksdb.OptimisticTransactionDB.open(dbOptions, path, columnFamilyDescriptors, handles)
+    }
 
 @Throws(RocksDBException::class)
 actual fun openOptimisticTransactionDB(

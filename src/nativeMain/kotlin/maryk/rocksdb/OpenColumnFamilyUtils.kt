@@ -39,13 +39,14 @@ internal inline fun <T : RocksDB> wrapOpenedColumnFamilies(
     closeNativeDb: () -> Unit,
     createDb: (List<AbstractComparator>) -> T,
 ): T {
-    val outputStartSize = columnFamilyHandles.size
+    var outputStartSize: Int? = null
     val wrappedHandles = ArrayList<ColumnFamilyHandle>(count)
     val ownedComparators = ArrayList<AbstractComparator>(columnFamilyDescriptors.size)
     var pendingComparator: AbstractComparator? = null
     var db: T? = null
 
     try {
+        outputStartSize = columnFamilyHandles.size
         for (descriptor in columnFamilyDescriptors) {
             val comparator = descriptor.getOptions().retainComparator()
             if (comparator != null) {
@@ -65,7 +66,7 @@ internal inline fun <T : RocksDB> wrapOpenedColumnFamilies(
             ))
             try {
                 wrappedHandles += handle
-                columnFamilyHandles += handle
+                check(columnFamilyHandles.add(handle)) { "The output list rejected a column family handle." }
             } catch (throwable: Throwable) {
                 handle.close()
                 handles[index] = null
@@ -76,10 +77,11 @@ internal inline fun <T : RocksDB> wrapOpenedColumnFamilies(
         return db
     } catch (throwable: Throwable) {
         try {
-            while (columnFamilyHandles.size > outputStartSize) {
+            while (outputStartSize != null && columnFamilyHandles.size > outputStartSize) {
                 columnFamilyHandles.removeAt(columnFamilyHandles.lastIndex)
             }
-        } catch (_: Throwable) {
+        } catch (cleanupFailure: Throwable) {
+            if (cleanupFailure !== throwable) throwable.addSuppressed(cleanupFailure)
         }
 
         wrappedHandles.forEach { it.close() }

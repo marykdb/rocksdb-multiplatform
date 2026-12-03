@@ -1,5 +1,6 @@
 package maryk.rocksdb
 
+/** A caller-owned copy of the default column family's name. */
 expect val defaultColumnFamily: ByteArray
 expect val rocksDBNotFound: Int
 
