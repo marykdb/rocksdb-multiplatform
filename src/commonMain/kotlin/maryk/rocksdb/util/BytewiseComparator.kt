@@ -3,6 +3,7 @@ package maryk.rocksdb.util
 import maryk.ByteBuffer
 import maryk.rocksdb.AbstractComparator
 import maryk.rocksdb.ComparatorOptions
+import maryk.rocksdb.defaultComparatorOptions
 import kotlin.math.min
 import maryk.limit
 
@@ -16,7 +17,7 @@ import maryk.limit
  * and you most likely instead wanted
  * [maryk.rocksdb.BuiltinComparator.BYTEWISE_COMPARATOR]
  */
-class BytewiseComparator(copt: ComparatorOptions?) : AbstractComparator(copt) {
+class BytewiseComparator(copt: ComparatorOptions?) : AbstractComparator(copt ?: defaultComparatorOptions()) {
     override fun name() = "rocksdb.java.BytewiseComparator"
 
     override fun compare(a: ByteBuffer, b: ByteBuffer): Int = BytewiseComparator.compare(a, b)
@@ -25,19 +26,21 @@ class BytewiseComparator(copt: ComparatorOptions?) : AbstractComparator(copt) {
         start: ByteBuffer,
         limit: ByteBuffer
     ) {
+        val startPosition = start.position()
+        val limitPosition = limit.position()
         // Find length of common prefix
         val minLength: Int = min(start.remaining(), limit.remaining())
         var diffIndex = 0
         while (diffIndex < minLength &&
-            start[diffIndex] == limit[diffIndex]
+            start[startPosition + diffIndex] == limit[limitPosition + diffIndex]
         ) {
             diffIndex++
         }
         if (diffIndex >= minLength) {
             // Do not shorten if one string is a prefix of the other
         } else {
-            val startByte: Int = start[diffIndex].toInt() and 0xff
-            val limitByte: Int = limit[diffIndex].toInt() and 0xff
+            val startByte: Int = start[startPosition + diffIndex].toInt() and 0xff
+            val limitByte: Int = limit[limitPosition + diffIndex].toInt() and 0xff
             if (startByte >= limitByte) {
                 // Cannot shorten since limit is smaller than start or start is
                 // already the shortest possible.
@@ -45,8 +48,8 @@ class BytewiseComparator(copt: ComparatorOptions?) : AbstractComparator(copt) {
             }
             require(startByte < limitByte)
             if (diffIndex < limit.remaining() - 1 || startByte + 1 < limitByte) {
-                start.put(diffIndex, ((start[diffIndex].toInt() and 0xff) + 1).toByte())
-                start.limit(diffIndex + 1)
+                start.put(startPosition + diffIndex, (startByte + 1).toByte())
+                start.limit(startPosition + diffIndex + 1)
             } else {
                 //     v
                 // A A 1 A A A
@@ -59,11 +62,11 @@ class BytewiseComparator(copt: ComparatorOptions?) : AbstractComparator(copt) {
                 while (diffIndex < start.remaining()) {
                     // Keep moving until we find the first non 0xFF byte to
                     // increment it
-                    if (start[diffIndex].toInt() and 0xff <
-                        0xff
-                    ) {
-                        start.put(diffIndex, ((start[diffIndex].toInt() and 0xff) + 1).toByte())
-                        start.limit(diffIndex + 1)
+                    val index = startPosition + diffIndex
+                    val byte = start[index].toInt() and 0xff
+                    if (byte < 0xff) {
+                        start.put(index, (byte + 1).toByte())
+                        start.limit(index + 1)
                         break
                     }
                     diffIndex++
@@ -75,8 +78,8 @@ class BytewiseComparator(copt: ComparatorOptions?) : AbstractComparator(copt) {
 
     override fun findShortSuccessor(key: ByteBuffer) {
         // Find first character that can be incremented
-        val n: Int = key.remaining()
-        for (i in 0 until n) {
+        val end = key.position() + key.remaining()
+        for (i in key.position() until end) {
             val byt: Int = key[i].toInt() and 0xff
             if (byt != 0xff) {
                 key.put(i, (byt + 1).toByte())
@@ -92,7 +95,7 @@ class BytewiseComparator(copt: ComparatorOptions?) : AbstractComparator(copt) {
             requireNotNull(a)
             requireNotNull(b)
             val minLen: Int = if (a.remaining() < b.remaining()) a.remaining() else b.remaining()
-            var r: Int = memCompare(a, b, minLen)
+            var r: Int = memCompare(a, b, minLen, a.position(), b.position())
             if (r == 0) {
                 if (a.remaining() < b.remaining()) {
                     r = -1

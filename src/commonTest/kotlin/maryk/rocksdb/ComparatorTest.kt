@@ -1,7 +1,12 @@
 package maryk.rocksdb
 
 import maryk.assertContentEquals
+import maryk.limit
+import maryk.rocksdb.util.BytewiseComparator
+import maryk.rocksdb.util.IntComparator
+import maryk.rocksdb.util.ReverseBytewiseComparator
 import maryk.rocksdb.util.createTestDBFolder
+import maryk.wrapByteBuffer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -113,5 +118,86 @@ class ComparatorTest {
         assertEquals(1, BuiltinComparator.REVERSE_BYTEWISE_COMPARATOR.ordinal)
         assertEquals(2, BuiltinComparator.entries.size)
         assertEquals(BuiltinComparator.BYTEWISE_COMPARATOR, BuiltinComparator.valueOf("BYTEWISE_COMPARATOR"))
+    }
+
+    @Test
+    fun customBytewiseComparatorsUseTheRemainingBytes() {
+        wrapByteBuffer(byteArrayOf(0, 1, -1)) { first ->
+            wrapByteBuffer(byteArrayOf(99, 0, 1, 4, 99)) { second ->
+                first[ByteArray(1)]
+                second[ByteArray(2)]
+                second.limit(4)
+
+                assertTrue(BytewiseComparator.compare(first, second) > 0)
+                ReverseBytewiseComparator(null).use { comparator ->
+                    assertTrue(comparator.compare(first, second) < 0)
+                }
+                assertEquals(1, first.position())
+                assertEquals(2, second.position())
+            }
+        }
+    }
+
+    @Test
+    fun forwardSeparatorAndSuccessorKeepBytesBeforeThePosition() {
+        val startBytes = byteArrayOf(99, 1, 2, 4)
+        BytewiseComparator(null).use { comparator ->
+            wrapByteBuffer(startBytes) { start ->
+                wrapByteBuffer(byteArrayOf(0, 0, 1, 4)) { limit ->
+                    start[ByteArray(1)]
+                    limit[ByteArray(2)]
+
+                    comparator.findShortestSeparator(start, limit)
+
+                    assertEquals(1, start.position())
+                    assertEquals(2, start.remaining())
+                    assertContentEquals(byteArrayOf(99, 1, 3, 4), startBytes)
+
+                    comparator.findShortSuccessor(start)
+
+                    assertEquals(1, start.position())
+                    assertEquals(1, start.remaining())
+                    assertContentEquals(byteArrayOf(99, 2, 3, 4), startBytes)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun reverseSeparatorUsesDifferentStartAndLimitPositions() {
+        wrapByteBuffer(byteArrayOf(0, 1, 4, 9)) { start ->
+            wrapByteBuffer(byteArrayOf(99, 99, 1, 2)) { limit ->
+                start[ByteArray(1)]
+                limit[ByteArray(2)]
+                ReverseBytewiseComparator(null).use { comparator ->
+                    comparator.findShortestSeparator(start, limit)
+
+                    assertEquals(1, start.position())
+                    assertEquals(2, start.remaining())
+                    assertEquals(4.toByte(), start[2])
+                    assertTrue(comparator.compare(start, limit) < 0)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun customIntComparatorOpensADatabaseWithDefaultOptions() {
+        val negative = byteArrayOf(-1, -1, -1, -1)
+        val positive = byteArrayOf(0, 0, 0, 1)
+        IntComparator(null).use { comparator ->
+            Options().setCreateIfMissing(true).setComparator(comparator).use { options ->
+                openRocksDB(options, createTestFolder()).use { db ->
+                    db.put(positive, byteArrayOf(1))
+                    db.put(negative, byteArrayOf(2))
+                    db.newIterator().use { iterator ->
+                        iterator.seekToFirst()
+                        assertContentEquals(negative, iterator.key())
+                        iterator.next()
+                        assertContentEquals(positive, iterator.key())
+                    }
+                }
+            }
+        }
     }
 }

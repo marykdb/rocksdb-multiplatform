@@ -3,6 +3,7 @@ package maryk.rocksdb.util
 import maryk.ByteBuffer
 import maryk.rocksdb.AbstractComparator
 import maryk.rocksdb.ComparatorOptions
+import maryk.rocksdb.defaultComparatorOptions
 
 /**
  * This is a Java implementation of a Comparator for Java int
@@ -17,7 +18,7 @@ import maryk.rocksdb.ComparatorOptions
  * as such you likely don't want to use this apart from benchmarking
  * or testing.
  */
-class IntComparator(copt: ComparatorOptions?) : AbstractComparator(copt) {
+class IntComparator(copt: ComparatorOptions?) : AbstractComparator(copt ?: defaultComparatorOptions()) {
     override fun name(): String {
         return "rocksdb.java.IntComparator"
     }

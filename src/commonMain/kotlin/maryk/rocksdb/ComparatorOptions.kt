@@ -10,3 +10,5 @@ package maryk.rocksdb
  * instance becomes out-of-scope to release the allocated memory in C++.
  */
 expect class ComparatorOptions() : RocksObject
+
+internal expect fun defaultComparatorOptions(): ComparatorOptions?

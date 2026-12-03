@@ -3,6 +3,7 @@ package maryk.rocksdb.util
 import maryk.ByteBuffer
 import maryk.rocksdb.AbstractComparator
 import maryk.rocksdb.ComparatorOptions
+import maryk.rocksdb.defaultComparatorOptions
 import kotlin.math.min
 import maryk.limit
 
@@ -16,7 +17,7 @@ import maryk.limit
  * and you most likely instead wanted
  * [maryk.rocksdb.BuiltinComparator.REVERSE_BYTEWISE_COMPARATOR]
  */
-class ReverseBytewiseComparator(copt: ComparatorOptions?) : AbstractComparator(copt) {
+class ReverseBytewiseComparator(copt: ComparatorOptions?) : AbstractComparator(copt ?: defaultComparatorOptions()) {
     override fun name() = "rocksdb.java.ReverseBytewiseComparator"
 
     override fun compare(a: ByteBuffer, b: ByteBuffer): Int {
@@ -27,11 +28,13 @@ class ReverseBytewiseComparator(copt: ComparatorOptions?) : AbstractComparator(c
         start: ByteBuffer,
         limit: ByteBuffer
     ) {
+        val startPosition = start.position()
+        val limitPosition = limit.position()
         // Find length of common prefix
         val minLength: Int = min(start.remaining(), limit.remaining())
         var diffIndex = 0
         while (diffIndex < minLength &&
-            start.get(diffIndex) == limit.get(diffIndex)
+            start[startPosition + diffIndex] == limit[limitPosition + diffIndex]
         ) {
             diffIndex++
         }
@@ -47,8 +50,8 @@ class ReverseBytewiseComparator(copt: ComparatorOptions?) : AbstractComparator(c
             // We keep it simple by not implementing it. We can come back to it
             // later when needed.
         } else {
-            val startByte: Int = start.get(diffIndex).toInt() and 0xff
-            val limitByte: Int = limit.get(diffIndex).toInt() and 0xff
+            val startByte: Int = start[startPosition + diffIndex].toInt() and 0xff
+            val limitByte: Int = limit[limitPosition + diffIndex].toInt() and 0xff
             if (startByte > limitByte && diffIndex < start.remaining() - 1) {
                 // Case like
                 //     V
@@ -60,7 +63,7 @@ class ReverseBytewiseComparator(copt: ComparatorOptions?) : AbstractComparator(c
                 // A A 2 A A
                 // A A 1 B B
                 // In this case "AA2" will be good.
-                start.limit(diffIndex + 1)
+                start.limit(startPosition + diffIndex + 1)
                 require(BytewiseComparator.compare(start, limit) > 0)
             }
         }

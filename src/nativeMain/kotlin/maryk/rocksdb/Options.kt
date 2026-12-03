@@ -177,8 +177,6 @@ import kotlinx.cinterop.UnsafeNumber
 import maryk.asSizeT
 import maryk.asUInt32
 import maryk.asUInt64
-import maryk.rocksdb.util.BytewiseComparator
-import maryk.rocksdb.util.ReverseBytewiseComparator
 import maryk.sizeTToLong
 import maryk.toBoolean
 import maryk.toCheckedInt
@@ -491,16 +489,14 @@ actual class Options private constructor(val native: CPointer<rocksdb_options_t>
         )
     }
 
-    actual fun setComparator(builtinComparator: BuiltinComparator): Options {
+    actual fun setComparator(builtinComparator: BuiltinComparator): Options =
+        builtinComparator.legacyNativeComparator().use(::setComparator)
+
+    internal fun installEngineComparator(builtinComparator: BuiltinComparator): Options {
         checkOwningHandle()
-        val comparator = when (builtinComparator) {
-            BuiltinComparator.BYTEWISE_COMPARATOR -> BytewiseComparator(null)
-            BuiltinComparator.REVERSE_BYTEWISE_COMPARATOR -> ReverseBytewiseComparator(null)
-        }
         val previous = ownedComparator
-        val comparatorNative = comparator.transferOwnershipToOptions()
-        rocksdb_options_set_comparator(native, comparatorNative)
-        ownedComparator = comparator
+        builtinComparator.installOn(native)
+        ownedComparator = null
         previous?.closeFromOptions()
         return this
     }

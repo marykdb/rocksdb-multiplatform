@@ -3,7 +3,7 @@ package maryk.rocksdb.util
 import maryk.ByteBuffer
 
 /**
- * Compares the first `count` bytes of two areas of memory.  Returns
+ * Compares the first `count` bytes of two buffers. Returns
  * zero if they are the same, a value less than zero if `x` is
  * lexically less than `y`, or a value greater than zero if `x`
  * is lexically greater than `y`.  Note that lexical order is determined
@@ -20,10 +20,17 @@ import maryk.ByteBuffer
 fun memCompare(
     x: ByteBuffer, y: ByteBuffer,
     count: Int
+): Int = memCompare(x, y, count, 0, 0)
+
+internal fun memCompare(
+    x: ByteBuffer, y: ByteBuffer,
+    count: Int,
+    xPosition: Int,
+    yPosition: Int
 ): Int {
     for (idx in 0 until count) {
-        val aa: Int = x.get(idx).toInt() and 0xff
-        val bb: Int = y.get(idx).toInt() and 0xff
+        val aa: Int = x[xPosition + idx].toInt() and 0xff
+        val bb: Int = y[yPosition + idx].toInt() and 0xff
         if (aa != bb) {
             return aa - bb
         }
