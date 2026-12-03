@@ -1387,10 +1387,10 @@ internal constructor(
     ): List<ByteArray?> {
         checkOpenForRead(opt)
         columnFamilyHandleList.forEach(::checkOpenColumnFamily)
-        if (keys.isEmpty()) return emptyList()
-        if (columnFamilyHandleList.size != keys.size) {
-            throw IllegalArgumentException("For each key there must be a related column family handle.")
+        require(columnFamilyHandleList.size == keys.size) {
+            "For each key there must be a related column family handle."
         }
+        if (keys.isEmpty()) return emptyList()
 
         return wrapWithMultiErrorThrower(keys.size) { error ->
             memScoped {

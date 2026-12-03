@@ -8,11 +8,56 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 
 class MultiGetConsistencyNativeTest {
     @Test fun defaultFamilyReadsOneDatabaseState() = assertConsistent(false)
     @Test fun explicitFamilyReadsOneDatabaseState() = assertConsistent(true)
+
+    @Test
+    fun explicitFamilyListMustMatchEmptyKeyList() {
+        openRocksDB(createTestDBFolder("empty-multi-get")).use { db ->
+            db.getDefaultColumnFamily().use { family ->
+                assertEquals(emptyList(), db.multiGetAsList(emptyList(), emptyList()))
+                assertFailsWith<IllegalArgumentException> {
+                    db.multiGetAsList(listOf(family), emptyList())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun nativeMultiGetForUpdateExposesTheLockTimeoutStatus() {
+        val path = createTestDBFolder("MultiGetConsistencyNativeTest_lock_status")
+        val key = "locked".encodeToByteArray()
+        Options().setCreateIfMissing(true).use { options ->
+            TransactionDBOptions().setTransactionLockTimeout(0).use { transactionOptions ->
+                openTransactionDB(options, transactionOptions, path).use { db ->
+                    WriteOptions().use { writes ->
+                        ReadOptions().use { reads ->
+                            db.getDefaultColumnFamily().use { family ->
+                                db.beginTransaction(writes).use { holder ->
+                                    holder.put(key, byteArrayOf(1))
+                                    db.beginTransaction(writes).use { waiter ->
+                                        val defaultError = assertFailsWith<RocksDBException> {
+                                            waiter.multiGetForUpdateAsList(reads, listOf(key))
+                                        }
+                                        assertEquals(StatusCode.TimedOut, defaultError.getStatus()?.getCode())
+                                        val explicitError = assertFailsWith<RocksDBException> {
+                                            waiter.multiGetForUpdateAsList(reads, listOf(family), listOf(key))
+                                        }
+                                        assertEquals(StatusCode.TimedOut, explicitError.getStatus()?.getCode())
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     private fun assertConsistent(explicitFamily: Boolean) = runBlocking {
         Options().setCreateIfMissing(true).use { options ->

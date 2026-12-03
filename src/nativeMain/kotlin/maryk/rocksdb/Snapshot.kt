@@ -10,6 +10,8 @@ actual class Snapshot internal constructor(
     private var transactionOwner: Transaction? = null,
     private val freeWrapperOnClose: Boolean = false,
 ) : RocksObject() {
+    private val databaseIdentity = (owner ?: transactionOwner?.database)?.databaseIdentity
+
     init {
         owner?.registerBorrowedSnapshot(this)
     }
@@ -21,8 +23,7 @@ actual class Snapshot internal constructor(
 
     internal fun checkOpenForDatabase(db: RocksDB?) {
         checkOwningHandle()
-        val snapshotDatabase = owner ?: transactionOwner?.database
-        require(db == null || snapshotDatabase == null || db.databaseIdentity === snapshotDatabase.databaseIdentity) {
+        require(db == null || databaseIdentity == null || db.databaseIdentity === databaseIdentity) {
             "Snapshot belongs to a different database."
         }
     }
@@ -40,8 +41,12 @@ actual class Snapshot internal constructor(
         }
     }
 
-    internal fun releaseFrom(db: RocksDB) {
-        db.releaseBorrowedSnapshot(this)
+    internal fun releaseFrom(db: RocksDB) = db.withLifecycleLock {
+        if (!isOwningHandle()) return@withLifecycleLock
+        db.checkOwningHandle()
+        require(databaseIdentity === db.databaseIdentity) { "Snapshot belongs to a different database." }
+        val snapshotOwner = requireNotNull(owner) { "Snapshot belongs to a transaction." }
+        snapshotOwner.releaseBorrowedSnapshot(this)
     }
 
     internal fun releaseFromOwner(db: RocksDB) {

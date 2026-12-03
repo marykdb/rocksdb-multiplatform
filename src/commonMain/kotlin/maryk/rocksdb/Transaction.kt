@@ -1303,6 +1303,8 @@ expect class Transaction : RocksObject {
      * - `StatusCode.TryAgain` if the memtable history size is not large
      *   enough. See `ColumnFamilyOptions.maxWriteBufferNumberToMaintain()`
      *
+     * Reads the remaining bytes from both buffers without advancing their positions.
+     *
      * @param key The specified key to be merged.
      * @param value The value associated with the specified key.
      *
@@ -1937,6 +1939,8 @@ expect class Transaction : RocksObject {
 
     /**
      * Sets the name of the transaction.
+     * For recovery by name on both JVM and Native, the name must fit within
+     * RocksDB's 512-byte limit when encoded as JNI modified UTF-8.
      *
      * @param transactionName The name to assign to this transaction.
      *

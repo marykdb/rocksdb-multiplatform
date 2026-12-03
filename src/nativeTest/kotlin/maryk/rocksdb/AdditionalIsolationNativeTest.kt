@@ -157,6 +157,31 @@ class AdditionalIsolationNativeTest {
     }
 
     @Test
+    fun deferredSnapshotReplacementClosesHandlesToThePreviousSnapshot() = withTransaction { db, tx ->
+        val key = "deferred-snapshot".encodeToByteArray()
+        tx.setSnapshot()
+        tx.setSnapshotOnNextOperation()
+        requireNotNull(tx.getSnapshot()).use { previous ->
+            ReadOptions().setSnapshot(previous).use { readOptions ->
+                assertFailsWith<IllegalArgumentException> { tx.getForUpdate(readOptions, key, true) }
+                assertFailsWith<IllegalArgumentException> { tx.multiGetForUpdateAsList(readOptions, listOf(key)) }
+                assertTrue(previous.isOwningHandle())
+                assertEquals(null, db.get(readOptions, key))
+
+                db.put(key, byteArrayOf(1))
+                tx.put(key, byteArrayOf(2))
+                assertFalse(previous.isOwningHandle())
+                assertFailsWith<IllegalStateException> { db.get(readOptions, key) }
+                requireNotNull(tx.getSnapshot()).use { current ->
+                    ReadOptions().setSnapshot(current).use { currentReadOptions ->
+                        assertContentEquals(byteArrayOf(1), db.get(currentReadOptions, key))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun savePointsRetainAndRestoreSnapshotNotifiers() = withTransaction { _, tx ->
         var firstCount = 0
         var secondCount = 0
@@ -270,6 +295,76 @@ class AdditionalIsolationNativeTest {
             tx.rollbackToSavePoint()
             tx.put("second".encodeToByteArray(), byteArrayOf(2))
             assertEquals(2, count)
+        }
+    }
+
+    @Test
+    fun concurrentTransactionsKeepIndependentAliasesAndSnapshots() = withTransaction { db, first ->
+        first.setName("first-transaction")
+        first.setSnapshot()
+        requireNotNull(first.getSnapshot()).use { firstSnapshot ->
+            WriteOptions().use { writes ->
+                repeat(255) { db.beginTransaction(writes).close() }
+                db.beginTransaction(writes).use { second ->
+                    second.setName("second-transaction")
+                    requireNotNull(db.getTransactionByName("second-transaction")).use { alias ->
+                        alias.setSnapshot()
+                        requireNotNull(second.getSnapshot()).use { secondSnapshot ->
+                            assertTrue(firstSnapshot.isOwningHandle())
+                            first.close()
+                            assertTrue(alias.isOwningHandle())
+                            assertTrue(secondSnapshot.isOwningHandle())
+                            alias.clearSnapshot()
+                            assertFalse(secondSnapshot.isOwningHandle())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun closingAnOldTransactionKeepsAliasesOfTheReusedNameOpen() = withTransaction { db, first ->
+        val name = "reused\u0000name"
+        first.setName(name)
+        first.commit()
+        WriteOptions().use { writes ->
+            db.beginTransaction(writes).use { second ->
+                second.setName(name)
+                second.setSnapshot()
+                requireNotNull(second.getSnapshot()).use { snapshot ->
+                    requireNotNull(db.getTransactionByName(name)).use { alias ->
+                        first.close()
+                        assertTrue(alias.isOwningHandle())
+                        alias.clearSnapshot()
+                        assertFalse(snapshot.isOwningHandle())
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun transactionViewsRetainDatabaseIdentityAfterClosingTheirAlias() = withTransaction { db, tx ->
+        tx.setName("owner-identity")
+        tx.setSnapshot()
+        val alias = requireNotNull(db.getTransactionByName("owner-identity"))
+        requireNotNull(alias.getSnapshot()).use { snapshot ->
+            alias.getIterator().use { iterator ->
+                alias.close()
+                Options().setCreateIfMissing(true).use { options ->
+                    openRocksDB(options, createTestDBFolder("AdditionalIsolationNativeTest_foreign_tx")).use { foreign ->
+                        ReadOptions().setSnapshot(snapshot).use { reads ->
+                            val key = "key".encodeToByteArray()
+                            assertFailsWith<IllegalArgumentException> { foreign.get(reads, key) }
+                            assertEquals(null, db.get(reads, key))
+                        }
+                        requireNotNull(foreign.getSnapshot()).use { foreignSnapshot ->
+                            assertFailsWith<IllegalArgumentException> { iterator.refresh(foreignSnapshot) }
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -412,6 +507,21 @@ class AdditionalIsolationNativeTest {
                     openRocksDB(options, "/" + createTestDBFolder("AdditionalIsolationNativeTest_env")).use { db ->
                         assertSame(env, db.getEnv())
                     }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun optimisticBaseDatabaseReturnsTheConfiguredEnvironment() {
+        MemEnv(getDefaultEnv()).use { env ->
+            Options().setCreateIfMissing(true).setEnv(env).use { options ->
+                val path = "/" + createTestDBFolder("AdditionalIsolationNativeTest_optimistic_env")
+                openOptimisticTransactionDB(options, path).use { db ->
+                    db.getBaseDB().use { base ->
+                        assertSame(env, base.getEnv())
+                    }
+                    assertSame(env, db.getEnv())
                 }
             }
         }

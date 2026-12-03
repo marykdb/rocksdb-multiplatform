@@ -131,7 +131,12 @@ internal constructor(
 internal class BorrowedOptimisticBaseDB(
     native: CPointer<cnames.structs.rocksdb_t>,
     owner: OptimisticTransactionDB,
-) : RocksDB(native, databaseIdentity = owner.databaseIdentity, closesDatabase = false) {
+) : RocksDB(
+    native,
+    retainedReferences = listOf(owner.getEnv()),
+    databaseIdentity = owner.databaseIdentity,
+    closesDatabase = false,
+) {
     private var owner: OptimisticTransactionDB? = owner
 
     override fun close() = withLifecycleLock {

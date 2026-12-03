@@ -255,7 +255,7 @@ class TransactionTest : AbstractTransactionTest() {
     fun getTransactionByNameReturnsBorrowedTransaction() {
         val k1 = "key-by-name".encodeToByteArray()
         val v1 = "value-by-name".encodeToByteArray()
-        val transactionName = "txn-by-name"
+        val transactionName = "txn-by-name\u0000café😀"
 
         startDb().use { dbContainer ->
             val txnPrepare = dbContainer.beginTransaction()

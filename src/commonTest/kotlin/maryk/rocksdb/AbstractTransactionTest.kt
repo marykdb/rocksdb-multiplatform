@@ -23,6 +23,25 @@ abstract class AbstractTransactionTest {
 
     protected abstract fun startDb(): DBContainer
 
+    @Test
+    fun transactionMultiGetRejectsFamiliesWithoutKeys() {
+        startDb().use { db ->
+            ReadOptions().use { readOptions ->
+                db.beginTransaction().use { transaction ->
+                    val families = listOf(db.getTestColumnFamily())
+                    assertEquals(emptyList(), transaction.multiGetAsList(readOptions, emptyList(), emptyList()))
+                    assertEquals(emptyList(), transaction.multiGetForUpdateAsList(readOptions, emptyList(), emptyList()))
+                    assertFailsWith<IllegalArgumentException> {
+                        transaction.multiGetAsList(readOptions, families, emptyList())
+                    }
+                    assertFailsWith<IllegalArgumentException> {
+                        transaction.multiGetForUpdateAsList(readOptions, families, emptyList())
+                    }
+                }
+            }
+        }
+    }
+
     @BeforeTest
     fun setUp() {
         dbFolder = createTestDBFolder("RocksDBTest")
@@ -313,6 +332,36 @@ abstract class AbstractTransactionTest {
                 assertEquals(StatusCode.Ok, status.getStatus().getCode())
                 assertEquals(v1.size, status.getRequiredSize())
                 assertContentEquals("value1ite1".encodeToByteArray(), target)
+            }
+        }
+    }
+
+    @Test
+    fun transactionReadsCanWriteIntoTheKeyBuffer() {
+        val key = "key1".encodeToByteArray()
+        val value = "value1".encodeToByteArray()
+        startDb().use { dbContainer ->
+            ReadOptions().use { reads ->
+                dbContainer.beginTransaction().use { txn ->
+                    txn.put(key, value)
+                    for (allocate in listOf(::allocateByteBuffer, ::allocateDirectByteBuffer)) {
+                        for (forUpdate in listOf(false, true)) {
+                            allocate(key.size) { buffer ->
+                                buffer.put(key)
+                                buffer.flip()
+                                val status = if (forUpdate) {
+                                    txn.getForUpdate(reads, buffer, buffer, true)
+                                } else {
+                                    txn.get(reads, buffer, buffer)
+                                }
+                                assertEquals(StatusCode.Ok, status.getStatus().getCode())
+                                assertEquals(value.size, status.getRequiredSize())
+                                assertEquals(key.size, buffer.position())
+                                assertContentEquals(value.copyOf(key.size), ByteArray(key.size) { buffer[it] })
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -877,6 +926,36 @@ abstract class AbstractTransactionTest {
                 }
 
                 assertContentEquals("value1++value2".encodeToByteArray(), txn.get(ReadOptions(), "key1".encodeToByteArray()))
+            }
+        }
+    }
+
+    @Test
+    fun defaultFamilyMergeCanReuseBufferPositions() {
+        val key = "key".encodeToByteArray()
+        val value = "value".encodeToByteArray()
+        startDb().use { dbContainer ->
+            dbContainer.beginTransaction().use { txn ->
+                for ((index, allocate) in listOf(::allocateByteBuffer, ::allocateDirectByteBuffer).withIndex()) {
+                    val distinctKey = key + index.toByte()
+                    allocate(distinctKey.size + 1) { keyBuffer ->
+                        keyBuffer.put(byteArrayOf(0) + distinctKey)
+                        keyBuffer.flip()
+                        keyBuffer[ByteArray(1)]
+                        allocate(value.size + 1) { valueBuffer ->
+                            valueBuffer.put(byteArrayOf(0) + value)
+                            valueBuffer.flip()
+                            valueBuffer[ByteArray(1)]
+
+                            repeat(2) { txn.merge(keyBuffer, valueBuffer) }
+                            assertEquals(1, keyBuffer.position())
+                            assertEquals(1, valueBuffer.position())
+                        }
+                    }
+                    ReadOptions().use { options ->
+                        assertContentEquals("value++value".encodeToByteArray(), txn.get(options, distinctKey))
+                    }
+                }
             }
         }
     }

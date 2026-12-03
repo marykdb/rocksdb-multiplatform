@@ -10,7 +10,6 @@ import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CPointerVar
-import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.Pinned
 import kotlinx.cinterop.StableRef
 import kotlinx.cinterop.UIntVar
@@ -66,7 +65,7 @@ private fun CPointer<rocksdb_pinnableslice_t>.toByteArray(): ByteArray = memScop
 
 private class SnapshotNotifierState(
     val transaction: Transaction,
-    val notifier: AbstractTransactionNotifier,
+    val notifier: AbstractTransactionNotifier?,
 ) {
     private val disposed = AtomicInt(0)
     private val ref = StableRef.create(this)
@@ -87,11 +86,13 @@ private val snapshotCreatedCallback = staticCFunction<COpaquePointer?, CPointer<
     try {
         notifierState = state?.asStableRef<SnapshotNotifierState>()?.get()
             ?: return@staticCFunction
+        notifierState.transaction.invalidateBorrowedSnapshots()
         // The C callback's rocksdb_snapshot_t lives on its stack. Obtain our
         // own heap wrapper instead of retaining that temporary address.
-        snapshotPtr
-            ?.let { notifierState.transaction.getSnapshotForNotification() }
-            ?.let(notifierState.notifier::snapshotCreated)
+        val notifier = notifierState.notifier
+        if (snapshotPtr != null && notifier != null) {
+            notifierState.transaction.getSnapshotForNotification()?.let(notifier::snapshotCreated)
+        }
     } catch (_: Throwable) {
     } finally {
         notifierState?.transaction?.clearPendingSnapshotNotifier(notifierState)
@@ -113,9 +114,10 @@ private inline fun readIntoBuffer(
     read: (ByteArray) -> ByteArray?,
 ): GetStatus {
     val result = read(key.copyRemainingBytes())
-    key.position = key.limit
-    return result?.let { copyResultToBuffer(it, value) }
+    val status = result?.let { copyResultToBuffer(it, value) }
         ?: GetStatus(Status(StatusCode.NotFound, StatusSubCode.None, notFoundMessage), 0)
+    key.position = key.limit
+    return status
 }
 
 private inline fun writeFromBuffers(
@@ -177,7 +179,31 @@ internal interface TransactionOwner {
     fun invalidateTransactionAliases(transaction: Transaction) {}
 }
 
+private const val MAX_TRANSACTION_NAME_BYTES = 512
+
+internal class NativeTransactionName(value: String) {
+    val preferred: ByteArray
+    val legacy: ByteArray?
+
+    init {
+        val modified = value.encodeModifiedUtf8()
+        val utf8 = value.encodeToByteArray()
+        val alternate = utf8.takeIf {
+            !it.contentEquals(modified) && it.decodeToString() == value
+        }
+        // Keep accepting names that previously fit the engine's limit in standard UTF-8.
+        if (modified.size > MAX_TRANSACTION_NAME_BYTES && alternate != null) {
+            preferred = alternate
+            legacy = null
+        } else {
+            preferred = modified
+            legacy = alternate
+        }
+    }
+}
+
 private class TransactionLifetime {
+    var nameKey: String? = null
     val wrappers = mutableSetOf<Transaction>()
     val pendingSnapshotNotifier = AtomicReference<SnapshotNotifierState?>(null)
     val savedSnapshotNotifiers = mutableListOf<SnapshotNotifierState?>()
@@ -208,6 +234,11 @@ actual class Transaction(
     private val borrowedWriteOptions get() = lifetime.borrowedWriteOptions
 
     internal val ownsNativeTransaction: Boolean get() = ownsNative
+    internal var nameKey: String?
+        get() = lifetime.nameKey
+        set(value) { lifetime.nameKey = value }
+
+    internal fun sharesLifetimeWith(transaction: Transaction): Boolean = lifetime === transaction.lifetime
 
     internal fun shareLifetimeWith(transaction: Transaction) {
         lifetime.wrappers -= this
@@ -236,6 +267,14 @@ actual class Transaction(
     private fun checkOpenForRead(readOptions: ReadOptions = defaultReadOptions) {
         checkOwningHandle()
         readOptions.checkOpenForRead(database)
+    }
+
+    private fun checkSnapshotForUpdate(readOptions: ReadOptions) {
+        // RocksDB can replace the snapshot while locking the key, before it reads the value.
+        val snapshot = readOptions.snapshot()
+        require(pendingSnapshotNotifier.value == null || snapshot == null || snapshot !in borrowedSnapshots) {
+            "Read options reference the transaction snapshot that will be replaced by this operation."
+        }
     }
 
     private fun checkOpenColumnFamily(columnFamilyHandle: ColumnFamilyHandle) {
@@ -288,14 +327,12 @@ actual class Transaction(
         rocksdb.rocksdb_transaction_set_snapshot(native)
     }
 
-    actual fun setSnapshotOnNextOperation() {
-        checkOwningHandle()
-        disposePendingSnapshotNotifier()
-        invalidateBorrowedSnapshots()
-        rocksdb.rocksdb_transaction_set_snapshot_on_next_operation(native, null, null)
-    }
+    actual fun setSnapshotOnNextOperation() = scheduleSnapshot(null)
 
-    actual fun setSnapshotOnNextOperation(transactionNotifier: AbstractTransactionNotifier) {
+    actual fun setSnapshotOnNextOperation(transactionNotifier: AbstractTransactionNotifier) =
+        scheduleSnapshot(transactionNotifier)
+
+    private fun scheduleSnapshot(transactionNotifier: AbstractTransactionNotifier?) {
         checkOwningHandle()
         disposePendingSnapshotNotifier()
         invalidateBorrowedSnapshots()
@@ -320,6 +357,7 @@ actual class Transaction(
         check(ownsNative) { "A borrowed transaction wrapper cannot be reused" }
         require(owner === expectedOwner) { "A transaction can only be reused by its original database" }
         owner?.invalidateTransactionAliases(this)
+        nameKey = null
         disposeAllSnapshotNotifiers()
         invalidateBorrowedSnapshots()
         invalidateBorrowedIterators()
@@ -381,7 +419,7 @@ actual class Transaction(
         Snapshot(native, transactionOwner = this, freeWrapperOnClose = freeWrapperOnClose)
             .also(borrowedSnapshots::add)
 
-    private fun invalidateBorrowedSnapshots() {
+    internal fun invalidateBorrowedSnapshots() {
         if (borrowedSnapshots.isEmpty()) return
         val snapshots = borrowedSnapshots.toList()
         borrowedSnapshots.clear()
@@ -414,9 +452,6 @@ actual class Transaction(
         indexed.forEach { it.invalidateFromOwner() }
         options.forEach { it.invalidateFromOwner() }
     }
-
-    private fun borrowIterator(iterator: RocksIterator): RocksIterator =
-        iterator.also(borrowedIterators::add)
 
     private fun invalidateBorrowedIterators() {
         borrowedIndexedBatches.forEach { it.invalidateIteratorsFromTransaction() }
@@ -543,10 +578,10 @@ actual class Transaction(
     ): List<ByteArray?> = memScoped {
         checkOpenForRead(readOptions)
         columnFamilyHandles.forEach(::checkOpenColumnFamily)
-        if (keys.isEmpty()) return@memScoped emptyList()
-        if (columnFamilyHandles.size != keys.size) {
-            throw IllegalArgumentException("For each key there must be a related column family handle.")
+        require(columnFamilyHandles.size == keys.size) {
+            "For each key there must be a related column family handle."
         }
+        if (keys.isEmpty()) return@memScoped emptyList()
 
         wrapWithMultiErrorThrower(keys.size) { error ->
             val columnFamilies = allocArray<CPointerVar<rocksdb_column_family_handle_t>>(columnFamilyHandles.size)
@@ -647,6 +682,7 @@ actual class Transaction(
     ): ByteArray? = wrapWithNullErrorThrower { error ->
         checkOpenForRead(readOptions)
         checkOpenColumnFamily(columnFamilyHandle)
+        checkSnapshotForUpdate(readOptions)
         key.usePointer { keyPointer ->
             rocksdb.rocksdb_transaction_get_pinned_for_update_cf_with_validation(
                 native, readOptions.native, columnFamilyHandle.native,
@@ -662,6 +698,7 @@ actual class Transaction(
         exclusive: Boolean
     ): ByteArray? = wrapWithNullErrorThrower { error ->
         checkOpenForRead(readOptions)
+        checkSnapshotForUpdate(readOptions)
         key.usePointer { keyPointer ->
             rocksdb.rocksdb_transaction_get_pinned_for_update(
                 native, readOptions.native, keyPointer, key.size.asSizeT(),
@@ -756,10 +793,11 @@ actual class Transaction(
     ): List<ByteArray?> = memScoped {
         checkOpenForRead(readOptions)
         columnFamilyHandles.forEach(::checkOpenColumnFamily)
-        if (keys.isEmpty()) return@memScoped emptyList()
-        if (columnFamilyHandles.size != keys.size) {
-            throw IllegalArgumentException("For each key there must be a related column family handle.")
+        require(columnFamilyHandles.size == keys.size) {
+            "For each key there must be a related column family handle."
         }
+        if (keys.isEmpty()) return@memScoped emptyList()
+        checkSnapshotForUpdate(readOptions)
 
         wrapWithMultiErrorThrower(keys.size) { error ->
             val columnFamilies = allocArray<CPointerVar<rocksdb_column_family_handle_t>>(columnFamilyHandles.size)
@@ -807,6 +845,7 @@ actual class Transaction(
         memScoped {
             checkOpenForRead(readOptions)
             if (keys.isEmpty()) return@memScoped emptyList()
+            checkSnapshotForUpdate(readOptions)
 
             wrapWithMultiErrorThrower(keys.size) { error ->
                 val keyList = allocArray<CPointerVar<ByteVar>>(keys.size)
@@ -844,50 +883,36 @@ actual class Transaction(
             } ?: emptyList()
         }
 
-    actual fun getIterator(): RocksIterator {
-        checkOpenForRead()
-        return borrowIterator(RocksIterator(
-            requireNotNull(rocksdb.rocksdb_transaction_create_iterator(native, defaultReadOptions.native)) {
-                "RocksDB returned null transaction iterator"
-            },
-            transactionOwner = this,
-            readOptionsDependencies = setOf(defaultReadOptions),
-        ))
+    actual fun getIterator(): RocksIterator = newIterator(defaultReadOptions, null)
+
+    actual fun getIterator(readOptions: ReadOptions): RocksIterator = newIterator(readOptions, null)
+
+    actual fun getIterator(readOptions: ReadOptions, columnFamilyHandle: ColumnFamilyHandle): RocksIterator =
+        newIterator(readOptions, columnFamilyHandle)
+
+    actual fun getIterator(columnFamilyHandle: ColumnFamilyHandle): RocksIterator =
+        newIterator(defaultReadOptions, columnFamilyHandle)
+
+    private fun newIterator(readOptions: ReadOptions, columnFamilyHandle: ColumnFamilyHandle?): RocksIterator {
+        val db = database
+        return if (db == null) createIterator(readOptions, columnFamilyHandle, null)
+        else db.withLifecycleLock { createIterator(readOptions, columnFamilyHandle, db) }
     }
 
-    actual fun getIterator(readOptions: ReadOptions): RocksIterator {
+    private fun createIterator(readOptions: ReadOptions, columnFamilyHandle: ColumnFamilyHandle?, db: RocksDB?): RocksIterator {
         checkOpenForRead(readOptions)
-        return borrowIterator(RocksIterator(
-            requireNotNull(rocksdb.rocksdb_transaction_create_iterator(native, readOptions.native)) {
-                "RocksDB returned null transaction iterator"
-            },
+        val iterator = if (columnFamilyHandle == null) {
+            rocksdb.rocksdb_transaction_create_iterator(native, readOptions.native)
+        } else {
+            checkOpenColumnFamily(columnFamilyHandle)
+            rocksdb.rocksdb_transaction_create_iterator_cf(native, readOptions.native, columnFamilyHandle.native)
+        }
+        return RocksIterator(
+            requireNotNull(iterator) { "RocksDB returned null transaction iterator" },
+            dbOwner = db,
             transactionOwner = this,
             readOptionsDependencies = setOf(readOptions),
-        ))
-    }
-
-    actual fun getIterator(readOptions: ReadOptions, columnFamilyHandle: ColumnFamilyHandle): RocksIterator {
-        checkOpenForRead(readOptions)
-        checkOpenColumnFamily(columnFamilyHandle)
-        return borrowIterator(RocksIterator(
-            requireNotNull(rocksdb.rocksdb_transaction_create_iterator_cf(native, readOptions.native, columnFamilyHandle.native)) {
-                "RocksDB returned null transaction column-family iterator"
-            },
-            transactionOwner = this,
-            readOptionsDependencies = setOf(readOptions),
-        ))
-    }
-
-    actual fun getIterator(columnFamilyHandle: ColumnFamilyHandle): RocksIterator {
-        checkOpenForRead()
-        checkOpenColumnFamily(columnFamilyHandle)
-        return borrowIterator(RocksIterator(
-            requireNotNull(rocksdb.rocksdb_transaction_create_iterator_cf(native, defaultReadOptions.native, columnFamilyHandle.native)) {
-                "RocksDB returned null transaction column-family iterator"
-            },
-            transactionOwner = this,
-            readOptionsDependencies = setOf(defaultReadOptions),
-        ))
+        )
     }
 
 
@@ -1006,9 +1031,8 @@ actual class Transaction(
         }
     }
 
-    actual fun merge(key: ByteBuffer, value: ByteBuffer) = writeFromBuffers(key, value) { keyArray, valueArray ->
-        merge(keyArray, valueArray)
-    }
+    actual fun merge(key: ByteBuffer, value: ByteBuffer) =
+        merge(key.copyRemainingBytes(), value.copyRemainingBytes())
 
     actual fun merge(columnFamilyHandle: ColumnFamilyHandle, key: ByteBuffer, value: ByteBuffer) {
         merge(columnFamilyHandle, key, value, false)
@@ -1374,33 +1398,48 @@ actual class Transaction(
     }
 
     actual fun setName(transactionName: String) {
+        val name = NativeTransactionName(transactionName)
+        val transactionDb = database as? TransactionDB
+        if (transactionDb == null) {
+            setNativeName(name.preferred)
+        } else {
+            transactionDb.withLifecycleLock {
+                checkOwningHandle()
+                name.legacy?.let(transactionDb::checkLegacyTransactionNameAvailable)
+                setNativeName(name.preferred)
+                transactionDb.registerTransactionName(this, name.preferred.toHexString())
+            }
+        }
+    }
+
+    private fun setNativeName(name: ByteArray) {
         checkOwningHandle()
         wrapWithErrorThrower { error ->
-            val nameBytes = transactionName.encodeToByteArray()
-            nameBytes.usePointer { namePtr ->
+            name.usePointer { namePtr ->
                 rocksdb.rocksdb_transaction_set_name(
                     native,
                     namePtr,
-                    nameBytes.size.asSizeT(),
+                    name.size.asSizeT(),
                     error,
                 )
             }
         }
     }
 
-    @ExperimentalForeignApi
-    actual fun getName(): String = memScoped {
+    actual fun getName(): String = getNativeName().decodeUtf8OrModifiedUtf8()
+
+    internal fun getNativeName(): ByteArray = memScoped {
         checkOwningHandle()
         val nameLenVar = alloc<size_tVar>()
         val namePtr = rocksdb.rocksdb_transaction_get_name(native, nameLenVar.ptr)
         val nameLen = sizeTToInt(nameLenVar.value, "transaction name length")
         namePtr?.let {
             try {
-                if (nameLen == 0) "" else it.toByteArray(nameLenVar.value).decodeToString()
+                it.toByteArray(nameLenVar.value)
             } finally {
                 rocksdb.rocksdb_free(it)
             }
-        } ?: if (nameLen == 0) "" else error("RocksDB returned null transaction name with length $nameLen")
+        } ?: if (nameLen == 0) ByteArray(0) else error("RocksDB returned null transaction name with length $nameLen")
     }
 
     actual fun getID(): Long {

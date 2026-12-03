@@ -27,7 +27,8 @@ internal constructor(
 ) : RocksDB(transactionDbView(tnative), ownedComparators, retainedReferences), TransactionOwner {
     val defaultTransactionOptions: TransactionOptions = TransactionOptions()
     private val borrowedTransactions = mutableSetOf<Transaction>()
-    private val transactionLifetimes = mutableMapOf<Long, Transaction>()
+    private val namedTransactions = mutableMapOf<String, Transaction>()
+    private val recoveredTransactions = mutableSetOf<Transaction>()
 
     override fun nativeCreateColumnFamily(
         options: ColumnFamilyOptions, name: ByteArray, error: CValuesRef<CPointerVar<ByteVar>>
@@ -120,11 +121,25 @@ internal constructor(
 
     override fun registerBorrowedTransaction(transaction: Transaction) {
         withLifecycleLock {
-            val id = transaction.getID()
-            transactionLifetimes[id]?.let { transaction.shareLifetimeWith(it) }
-                ?: run { transactionLifetimes[id] = transaction }
+            if (!transaction.ownsNativeTransaction) {
+                // Lookup and recovery return new C wrappers for a named transaction.
+                // Use the complete name because the pinned C API truncates transaction IDs.
+                val name = transaction.getNativeName().toHexString()
+                val existing = namedTransactions[name]
+                if (existing != null) {
+                    transaction.shareLifetimeWith(existing)
+                } else {
+                    registerTransactionName(transaction, name)
+                    recoveredTransactions += transaction
+                }
+            }
             borrowedTransactions += transaction
         }
+    }
+
+    internal fun registerTransactionName(transaction: Transaction, name: String) {
+        transaction.nameKey = name
+        namedTransactions[name] = transaction
     }
 
     override fun unregisterBorrowedTransaction(transaction: Transaction) {
@@ -142,10 +157,13 @@ internal constructor(
 
     override fun invalidateTransactionAliases(transaction: Transaction) {
         withLifecycleLock {
-            val id = transaction.getID()
-            transactionLifetimes.remove(id)
+            transaction.nameKey?.let { name ->
+                if (namedTransactions[name]?.sharesLifetimeWith(transaction) == true) {
+                    namedTransactions.remove(name)
+                }
+            }
             val aliases = borrowedTransactions.filter {
-                it !== transaction && !it.ownsNativeTransaction && it.getID() == id
+                it !== transaction && !it.ownsNativeTransaction && it.sharesLifetimeWith(transaction)
             }
             aliases.forEach {
                 borrowedTransactions.remove(it)
@@ -155,8 +173,9 @@ internal constructor(
     }
 
     private fun invalidateBorrowedTransactions() {
-        transactionLifetimes.values.forEach { it.disposeSharedLifetime() }
-        transactionLifetimes.clear()
+        recoveredTransactions.forEach { it.disposeSharedLifetime() }
+        recoveredTransactions.clear()
+        namedTransactions.clear()
         if (borrowedTransactions.isEmpty()) return
         val transactions = borrowedTransactions.toList()
         borrowedTransactions.clear()
@@ -166,21 +185,36 @@ internal constructor(
     actual fun getTransactionByName(transactionName: String): Transaction? {
         return withLifecycleLock {
             checkOwningHandle()
-            val nameBytes = transactionName.encodeToByteArray()
-            nameBytes.usePointer { namePointer ->
-                rocksdb.rocksdb_transactiondb_get_transaction_by_name(
-                    tnative,
-                    namePointer,
-                    nameBytes.size.asSizeT(),
-                )?.let {
-                    Transaction(
-                        it,
-                        ownsNative = false,
-                        freeBorrowedWrapper = true,
-                    ).attachTo(this)
-                }
+            val name = NativeTransactionName(transactionName)
+            val preferred = findNamedTransaction(name.preferred)
+            val legacy = try {
+                name.legacy?.let(::findNamedTransaction)
+            } catch (failure: Throwable) {
+                preferred?.let { rocksdb.rocksdb_transaction_destroy_wrapper(it) }
+                throw failure
+            }
+            if (preferred != null && legacy != null) {
+                rocksdb.rocksdb_transaction_destroy_wrapper(preferred)
+                rocksdb.rocksdb_transaction_destroy_wrapper(legacy)
+                throw RocksDBException(Status(StatusCode.InvalidArgument, StatusSubCode.None,
+                    "Two transactions have the same name in different UTF-8 encodings."))
+            }
+            (preferred ?: legacy)?.let {
+                Transaction(it, ownsNative = false, freeBorrowedWrapper = true).attachTo(this)
             }
         }
+    }
+
+    internal fun checkLegacyTransactionNameAvailable(name: ByteArray) {
+        findNamedTransaction(name)?.let {
+            rocksdb.rocksdb_transaction_destroy_wrapper(it)
+            throw RocksDBException(Status(StatusCode.InvalidArgument, StatusSubCode.None,
+                "A transaction with this name already exists."))
+        }
+    }
+
+    private fun findNamedTransaction(name: ByteArray) = name.usePointer { pointer ->
+        rocksdb.rocksdb_transactiondb_get_transaction_by_name(tnative, pointer, name.size.asSizeT())
     }
 
     actual fun beginTransaction(writeOptions: WriteOptions): Transaction {

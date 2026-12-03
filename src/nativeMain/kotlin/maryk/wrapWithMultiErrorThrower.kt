@@ -9,6 +9,8 @@ import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.set
 import kotlinx.cinterop.toKString
 import maryk.rocksdb.RocksDBException
+import maryk.rocksdb.Status
+import maryk.rocksdb.StatusCode
 import rocksdb.rocksdb_free
 
 fun <T : Any, R : Any> T.wrapWithMultiErrorThrower(
@@ -43,7 +45,7 @@ fun <T : Any, R : Any> T.wrapWithMultiErrorThrower(
             if (firstError == null) {
                 firstError = RocksDBException(
                     errMsg,
-                    convertToStatus(errMsg)
+                    convertToStatus(errMsg) ?: multiGetTextStatus(errMsg)
                 )
             }
         }
@@ -53,4 +55,29 @@ fun <T : Any, R : Any> T.wrapWithMultiErrorThrower(
     thrown?.let { throw it }
 
     return@memScoped result
+}
+
+private fun multiGetTextStatus(message: String): Status? {
+    // The pinned C MultiGet APIs return Status::ToString(), without numeric codes.
+    // Its prefix identifies the code. The optional subcode is indistinguishable from detail text.
+    val endOfPrefix = message.indexOf(": ")
+    if (endOfPrefix < 0) return null
+    val code = when (message.substring(0, endOfPrefix)) {
+        "NotFound" -> StatusCode.NotFound
+        "Corruption" -> StatusCode.Corruption
+        "Not implemented" -> StatusCode.NotSupported
+        "Invalid argument" -> StatusCode.InvalidArgument
+        "IO error" -> StatusCode.IOError
+        "Merge in progress" -> StatusCode.MergeInProgress
+        "Result incomplete" -> StatusCode.Incomplete
+        "Shutdown in progress" -> StatusCode.ShutdownInProgress
+        "Operation timed out" -> StatusCode.TimedOut
+        "Operation aborted" -> StatusCode.Aborted
+        "Resource busy" -> StatusCode.Busy
+        "Operation expired" -> StatusCode.Expired
+        "Operation failed. Try again." -> StatusCode.TryAgain
+        "Compaction too large", "Column family dropped" -> StatusCode.Undefined
+        else -> return null
+    }
+    return Status(code, null, message)
 }

@@ -4,6 +4,8 @@ import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ColumnFamilyNativeTest {
@@ -56,10 +58,16 @@ class ColumnFamilyNativeTest {
                             ReadOptions().setSnapshot(snapshot).use { reads ->
                                 assertContentEquals(value, base.get(family, reads, key))
                             }
+                            base.releaseSnapshot(snapshot)
+                            assertFalse(snapshot.isOwningHandle())
                         }
                     }
                     base.getDefaultColumnFamily().use { family ->
                         assertContentEquals(value, db.get(family, key))
+                    }
+                    requireNotNull(base.getSnapshot()).use { snapshot ->
+                        db.releaseSnapshot(snapshot)
+                        assertFalse(snapshot.isOwningHandle())
                     }
                 }
             }
