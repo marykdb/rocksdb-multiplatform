@@ -30,10 +30,9 @@ import rocksdb.rocksdb_options_statistics_set_histograms
 import rocksdb.rocksdb_options_enable_statistics
 import rocksdb.rocksdb_statistics_histogram_data_create
 import rocksdb.rocksdb_statistics_histogram_data_destroy
-import kotlin.concurrent.AtomicInt
 
 actual class Statistics internal constructor(
-    internal var native: CPointer<rocksdb_options_t>?,
+    private var native: CPointer<rocksdb_options_t>?,
     private val enabledHistograms: Set<HistogramType>,
 ) : RocksObject() {
     actual constructor() : this(native = null, enabledHistograms = emptySet())
@@ -44,14 +43,13 @@ actual class Statistics internal constructor(
     )
 
     private var statsLevel: StatsLevel? = null
-    private val attached = AtomicInt(if (native == null) 0 else 1)
-    private val activeReaders = AtomicInt(0)
+    private val attachmentGuard = NativeLifecycleGuard()
 
     @OptIn(UnsafeNumber::class)
-    internal fun connectWithNative(native: CPointer<rocksdb_options_t>) {
-        check(isOwningHandle()) { "Statistics is closed." }
-        attached.value = 0
-        this.native = native
+    internal fun connectWithNative(native: CPointer<rocksdb_options_t>) = attachmentGuard.withLock {
+        checkOwningHandle()
+        if (this.native == native) return@withLock
+        this.native = null
         rocksdb_options_enable_statistics(native)
 
         if (enabledHistograms.isNotEmpty()) {
@@ -71,72 +69,66 @@ actual class Statistics internal constructor(
         statsLevel?.let { level ->
             rocksdb_options_set_statistics_level(native, level.value.toInt())
         }
-        attached.value = 1
+        this.native = native
     }
 
-    internal fun disconnectFromNative(native: CPointer<rocksdb_options_t>) {
-        if (this.native != native) {
-            return
-        }
-        attached.value = 0
-        while (activeReaders.value != 0) {
-            // Statistics calls are short C API reads; wait until any in-flight call
-            // drops the borrowed options pointer before the owning options is freed.
-        }
-        if (this.native == native) {
-            this.native = null
-        }
+    internal fun disconnectFromNative(native: CPointer<rocksdb_options_t>) = attachmentGuard.withLock {
+        if (this.native == native) this.native = null
     }
 
-    internal fun isAttachedToNative(): Boolean =
-        isOwningHandle() && attached.value == 1 && native != null
+    internal fun <T> replaceOptions(
+        options: CPointer<rocksdb_options_t>,
+        replace: () -> T,
+    ): T = attachmentGuard.withLock {
+        // The loader overwrites the options' statistics pointer on success.
+        // Keep readers out until the old attachment has been cleared.
+        val result = replace()
+        if (native == options) native = null
+        result
+    }
 
-    override fun close() {
+    internal fun isAttachedToNative(): Boolean = attachmentGuard.withLock {
+        isOwningHandle() && native != null
+    }
+
+    override fun close() = attachmentGuard.withLock {
         if (tryClose()) {
-            attached.value = 0
-            while (activeReaders.value != 0) {
-            }
             native = null
         }
     }
 
-    actual fun statsLevel(): StatsLevel? {
-        check(isOwningHandle()) { "Statistics is closed." }
-        return if (isAttachedToNative()) {
-            withNative { getStatsLevel(rocksdb_options_get_statistics_level(it).toUByte()) }
-        } else {
-            statsLevel
-        }
+    actual fun statsLevel(): StatsLevel? = attachmentGuard.withLock {
+        checkOwningHandle()
+        native?.let { getStatsLevel(rocksdb_options_get_statistics_level(it).toUByte()) } ?: statsLevel
     }
 
-    actual fun setStatsLevel(statsLevel: StatsLevel) {
-        check(isOwningHandle()) { "Statistics is closed." }
+    actual fun setStatsLevel(statsLevel: StatsLevel): Unit = attachmentGuard.withLock {
+        checkOwningHandle()
         this.statsLevel = statsLevel
-        if (isAttachedToNative()) {
-            withNative { rocksdb_options_set_statistics_level(it, statsLevel.value.toInt()) }
-        }
+        native?.let { rocksdb_options_set_statistics_level(it, statsLevel.value.toInt()) }
     }
 
     actual fun getTickerCount(tickerType: TickerType): Long {
         return withNative {
-            rocksdb_options_statistics_get_ticker_count(it, tickerType.value).toCheckedLong("statistics ticker count")
+            rocksdb_options_statistics_get_ticker_count(it, tickerType.checkedMetricId()).toCheckedLong("statistics ticker count")
         }
     }
 
     actual fun getAndResetTickerCount(tickerType: TickerType): Long {
         return withNative {
-            rocksdb_options_statistics_get_and_reset_ticker_count(it, tickerType.value)
+            rocksdb_options_statistics_get_and_reset_ticker_count(it, tickerType.checkedMetricId())
                 .toCheckedLong("statistics ticker count")
         }
     }
 
     actual fun getHistogramData(histogramType: HistogramType): HistogramData {
+        val metric = histogramType.checkedMetricId()
         val histogramData = requireNotNull(rocksdb_statistics_histogram_data_create()) {
             "RocksDB returned null statistics histogram data"
         }
         try {
             return withNative {
-                rocksdb_options_statistics_get_histogram_data(it, histogramType.value, histogramData)
+                rocksdb_options_statistics_get_histogram_data(it, metric, histogramData)
                 HistogramData(
                     median = rocksdb.rocksdb_statistics_histogram_data_get_median(histogramData),
                     p95 = rocksdb.rocksdb_statistics_histogram_data_get_p95(histogramData),
@@ -160,7 +152,7 @@ actual class Statistics internal constructor(
                 val lengthVar = alloc<size_tVar>()
                 val raw = rocksdb_options_statistics_get_histogram_string(
                     attachedNative,
-                    histogramType.value,
+                    histogramType.checkedMetricId(),
                     lengthVar.ptr
                 )
                 raw?.let {
@@ -179,15 +171,11 @@ actual class Statistics internal constructor(
         }
     }
 
-    actual fun reset() {
-        check(isOwningHandle()) { "Statistics is closed." }
-        if (!isAttachedToNative()) {
-            return
-        }
-        withNative { attached ->
-            wrapWithErrorThrower { error ->
-                rocksdb.rocksdb_options_statistics_reset(attached, error)
-            }
+    actual fun reset() = attachmentGuard.withLock {
+        checkOwningHandle()
+        val attached = native ?: return@withLock
+        wrapWithErrorThrower { error ->
+            rocksdb.rocksdb_options_statistics_reset(attached, error)
         }
     }
 
@@ -204,46 +192,21 @@ actual class Statistics internal constructor(
         }
     }
 
-    private fun <T> withNative(block: (CPointer<rocksdb_options_t>) -> T): T {
-        check(isOwningHandle()) { "Statistics is closed." }
-        acquireReader()
-        try {
-            if (attached.value != 1) {
-                error("Statistics must be attached to Options before use")
-            }
-            val attachedNative = native
-                ?: error("Statistics must be attached to Options before use")
-            return block(attachedNative)
-        } finally {
-            releaseReader()
-        }
-    }
-
-    private fun acquireReader() {
-        while (true) {
-            if (attached.value != 1) {
-                error("Statistics must be attached to Options before use")
-            }
-            val current = activeReaders.value
-            if (activeReaders.compareAndSet(current, current + 1)) {
-                if (attached.value == 1) {
-                    return
-                }
-                releaseReader()
-                error("Statistics must be attached to Options before use")
-            }
-        }
-    }
-
-    private fun releaseReader() {
-        while (true) {
-            val current = activeReaders.value
-            if (activeReaders.compareAndSet(current, current - 1)) {
-                return
-            }
-        }
+    private fun <T> withNative(block: (CPointer<rocksdb_options_t>) -> T): T = attachmentGuard.withLock {
+        checkOwningHandle()
+        block(checkNotNull(native) { "Statistics must be attached to Options before use" })
     }
 }
 
 actual fun createStatistics(enabledHistograms: Set<HistogramType>): Statistics =
     Statistics(enabledHistograms)
+
+private fun TickerType.checkedMetricId(): UInt {
+    require(this != TickerType.TICKER_ENUM_MAX) { "$this does not identify a ticker" }
+    return value
+}
+
+private fun HistogramType.checkedMetricId(): UInt {
+    require(this != HistogramType.HISTOGRAM_ENUM_MAX) { "$this does not identify a histogram" }
+    return value
+}

@@ -30,6 +30,12 @@ class StatisticsTest {
         Statistics().use { statistics ->
             statistics.setStatsLevel(StatsLevel.ALL)
             assertEquals(StatsLevel.ALL, statistics.statsLevel())
+            Options().use { options ->
+                options.setStatistics(statistics)
+                assertEquals(StatsLevel.ALL, statistics.statsLevel())
+                statistics.setStatsLevel(StatsLevel.EXCEPT_DETAILED_TIMERS)
+                assertEquals(StatsLevel.EXCEPT_DETAILED_TIMERS, statistics.statsLevel())
+            }
         }
     }
 

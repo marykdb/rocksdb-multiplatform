@@ -271,9 +271,10 @@ actual class DBOptions internal constructor(
 
     actual fun setStatistics(statistics: Statistics): DBOptions {
         checkOwningHandle()
-        this.statistics?.disconnectFromNative(native)
-        this.statistics = statistics
+        statistics.checkOwningHandle()
+        if (this.statistics !== statistics) this.statistics?.disconnectFromNative(native)
         statistics.connectWithNative(native)
+        this.statistics = statistics
         return this
     }
 

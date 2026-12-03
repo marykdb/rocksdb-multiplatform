@@ -1,5 +1,6 @@
 package maryk.rocksdb
 
+/** RocksDB statistics. Query methods take concrete metrics, excluding enum sentinels. */
 expect class Statistics : RocksObject {
     constructor()
 

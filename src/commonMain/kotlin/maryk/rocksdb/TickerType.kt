@@ -1,14 +1,8 @@
 package maryk.rocksdb
 
 /**
- * The logical mapping of tickers defined in rocksdb::Tickers.
- *
- * Java byte value mappings don't align 1:1 to the c++ values. c++ rocksdb::Tickers enumeration type
- * is uint32_t and java org.rocksdb.TickerType is byte, this causes mapping issues when
- * rocksdb::Tickers value is greater then 127 (0x7F) for jbyte jni interface as range greater is not
- * available. Without breaking interface in minor versions, value mappings for
- * org.rocksdb.TickerType leverage full byte range [-128 (-0x80), (0x7F)]. Newer tickers added
- * should descend into negative values until TICKER_ENUM_MAX reaches -128 (-0x80).
+ * RocksDB ticker metrics available on JVM and Kotlin/Native.
+ * The engine and RocksJava use different numeric IDs. Refer to metrics by name across platforms.
  */
 expect enum class TickerType {
     /**
@@ -523,6 +517,48 @@ expect enum class TickerType {
     // file system option after detecting a checksum mismatch
     FILE_READ_CORRUPTION_RETRY_COUNT,
     FILE_READ_CORRUPTION_RETRY_SUCCESS_COUNT,
+
+    WAL_PRECREATE_HIT,
+    WAL_PRECREATE_MISS,
+    WAL_PRECREATE_WAITED,
+    WAL_PRECREATE_WAIT_MICROS,
+    WAL_PRECREATE_FAILED,
+    RATE_LIMITER_BYTES_READ,
+    RATE_LIMITER_BYTES_WRITE,
+    RATE_LIMITER_REQUESTS_READ,
+    RATE_LIMITER_REQUESTS_WRITE,
+    RATE_LIMITER_DELAYED_REQUESTS_READ,
+    RATE_LIMITER_DELAYED_REQUESTS_WRITE,
+    RATE_LIMITER_TOTAL_WAIT_MICROS_READ,
+    RATE_LIMITER_TOTAL_WAIT_MICROS_WRITE,
+    COOL_FILE_READ_BYTES,
+    ICE_FILE_READ_BYTES,
+    COOL_FILE_READ_COUNT,
+    ICE_FILE_READ_COUNT,
+    FIFO_CHANGE_TEMPERATURE_COMPACTIONS,
+    NUMBER_WBWI_INGEST,
+    SST_USER_DEFINED_INDEX_LOAD_FAIL_COUNT,
+    REMOTE_COMPACT_RESUMED_BYTES,
+    MULTISCAN_PREPARE_CALLS,
+    MULTISCAN_PREPARE_ERRORS,
+    MULTISCAN_BLOCKS_PREFETCHED,
+    MULTISCAN_BLOCKS_FROM_CACHE,
+    MULTISCAN_PREFETCH_BYTES,
+    MULTISCAN_PREFETCH_BLOCKS_WASTED,
+    MULTISCAN_IO_REQUESTS,
+    MULTISCAN_IO_COALESCED_NONADJACENT,
+    MULTISCAN_SEEK_ERRORS,
+    READ_PATH_RANGE_TOMBSTONES_INSERTED,
+    READ_PATH_RANGE_TOMBSTONES_DISCARDED,
+    MANIFEST_VALIDATION_FAILURE_COUNT,
+    FLUSH_REASON_WRITE_BUFFER_FULL,
+    FLUSH_REASON_WRITE_BUFFER_MANAGER,
+    FLUSH_REASON_MEMTABLE_MAX_RANGE_DELETIONS,
+    ATOMIC_FLUSH_REQUEST_REASON_WRITE_BUFFER_FULL,
+    ATOMIC_FLUSH_REQUEST_REASON_WRITE_BUFFER_MANAGER,
+    ATOMIC_FLUSH_REQUEST_REASON_MEMTABLE_MAX_RANGE_DELETIONS,
+    ATOMIC_FLUSH_REQUEST_REASON_OTHER,
+    FILE_SUBMIT_ASYNC_READ_FALLBACK,
 
     TICKER_ENUM_MAX;
 }
