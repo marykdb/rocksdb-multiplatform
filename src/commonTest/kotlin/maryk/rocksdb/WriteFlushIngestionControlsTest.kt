@@ -34,14 +34,6 @@ class WriteFlushIngestionControlsTest {
             options.setListenerWait(false)
             assertFalse(options.listenerWait())
         }
-        IngestExternalFileOptions().use { options ->
-            // RocksDB 11.8.1 defaults this deprecated compatibility option to false.
-            assertFalse(options.writeGlobalSeqno())
-            assertSame(options, options.setWriteGlobalSeqno(false))
-            assertFalse(options.writeGlobalSeqno())
-            options.setWriteGlobalSeqno(true)
-            assertTrue(options.writeGlobalSeqno())
-        }
     }
 
     @Test
@@ -75,8 +67,8 @@ class WriteFlushIngestionControlsTest {
     }
 
     @Test
-    fun ingestWithoutRewritingGlobalSequenceNumberPreservesBinaryData() {
-        val path = createTestDBFolder("ingest-without-global-seqno-rewrite")
+    fun ingestExternalFilePreservesBinaryData() {
+        val path = createTestDBFolder("ingest-external-sst-binary")
         val key = byteArrayOf(0, 1, 0, 2)
         val value = byteArrayOf(0, 3, 0, 4)
         Options().setCreateIfMissing(true).use { options ->
@@ -89,7 +81,7 @@ class WriteFlushIngestionControlsTest {
                         writer.finish()
                     }
                 }
-                IngestExternalFileOptions().setWriteGlobalSeqno(false).use { ingest ->
+                IngestExternalFileOptions().use { ingest ->
                     db.ingestExternalFile(listOf(file), ingest)
                 }
                 assertContentEquals(value, db[key])

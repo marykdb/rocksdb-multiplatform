@@ -49,11 +49,15 @@ repositories {
     mavenCentral()
 }
 
-group = "io.maryk.rocksdb"
-version = "11.8.1.3"
+dependencies {
+    add("coreLibraryDesugaring", "com.android.tools:desugar_jdk_libs:2.1.5")
+}
 
-val rocksDBJVMVersion = "11.8.1"
-val rocksDBAndroidVersion = "11.8.1.3"
+group = "io.maryk.rocksdb"
+version = "11.14.0-SNAPSHOT"
+
+val rocksDBJVMVersion = "11.14.0"
+val rocksDBAndroidVersion = "11.14.0"
 
 val kotlinVersion = "2.4.21"
 val kotlinXAtomicfuVersion = "0.33.0"
@@ -443,8 +447,9 @@ extensions.configure<KotlinMultiplatformExtension> {
     }
     android {
         namespace = "io.maryk.rocksdb"
-        compileSdk = 36
+        compileSdk = 37
         minSdk = 21
+        enableCoreLibraryDesugaring = true
         withHostTestBuilder {}.configure {}
     }
 

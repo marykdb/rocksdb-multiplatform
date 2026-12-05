@@ -3,6 +3,7 @@ package maryk.rocksdb
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.lang.ref.ReferenceQueue
 import java.lang.ref.WeakReference
 import kotlin.test.assertNull
 import maryk.rocksdb.util.createTestDBFolder
@@ -104,12 +105,12 @@ class TracingCallbackTest {
         }
         Options().setCreateIfMissing(true).use { options ->
             openRocksDB(options, path).use { db ->
-                fun startAndForget() = WeakReference(db.startFileTrace(TraceOptions(), output))
+                val collected = ReferenceQueue<TraceSession>()
+                fun startAndForget() = WeakReference(db.startFileTrace(TraceOptions(), output), collected)
                 val reference = startAndForget()
-                repeat(100) {
-                    if (reference.get() == null) return@repeat
+                for (attempt in 0 until 100) {
                     System.gc()
-                    Thread.sleep(10)
+                    if (collected.remove(10) != null) break
                 }
                 assertNull(reference.get(), "The registry must retain the writer, not the session or database")
                 assertFailsWith<IllegalStateException> {
