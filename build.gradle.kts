@@ -50,7 +50,7 @@ repositories {
 }
 
 group = "io.maryk.rocksdb"
-version = "11.8.1.2"
+version = "11.8.1.3"
 
 val rocksDBJVMVersion = "11.8.1"
 val rocksDBAndroidVersion = "11.8.1.3"
