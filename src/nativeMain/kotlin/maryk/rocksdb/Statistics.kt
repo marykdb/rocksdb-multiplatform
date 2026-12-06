@@ -44,12 +44,14 @@ actual class Statistics internal constructor(
 
     private var statsLevel: StatsLevel? = null
     private val attachmentGuard = NativeLifecycleGuard()
+    private val clonedAttachments = mutableSetOf<CPointer<rocksdb_options_t>>()
 
     @OptIn(UnsafeNumber::class)
     internal fun connectWithNative(native: CPointer<rocksdb_options_t>) = attachmentGuard.withLock {
         checkOwningHandle()
-        if (this.native == native) return@withLock
+        if (this.native == native || native in clonedAttachments) return@withLock
         this.native = null
+        clonedAttachments.clear()
         rocksdb_options_enable_statistics(native)
 
         if (enabledHistograms.isNotEmpty()) {
@@ -73,7 +75,28 @@ actual class Statistics internal constructor(
     }
 
     internal fun disconnectFromNative(native: CPointer<rocksdb_options_t>) = attachmentGuard.withLock {
-        if (this.native == native) this.native = null
+        detachOptions(native)
+    }
+
+    // The engine copied its shared statistics pointer. Track each options handle
+    // that can still service the Kotlin Statistics wrapper after a sibling closes.
+    internal fun retainClonedAttachment(source: CPointer<rocksdb_options_t>, copy: CPointer<rocksdb_options_t>) =
+        attachmentGuard.withLock {
+            checkOwningHandle()
+            check(native == source || source in clonedAttachments) {
+                "Statistics was attached to unrelated options after it was configured on the source."
+            }
+            clonedAttachments.add(copy)
+        }
+
+    private fun detachOptions(options: CPointer<rocksdb_options_t>) {
+        if (native == options) {
+            val replacement = clonedAttachments.firstOrNull()
+            native = replacement
+            if (replacement != null) clonedAttachments.remove(replacement)
+        } else {
+            clonedAttachments.remove(options)
+        }
     }
 
     internal fun <T> replaceOptions(
@@ -83,7 +106,7 @@ actual class Statistics internal constructor(
         // The loader overwrites the options' statistics pointer on success.
         // Keep readers out until the old attachment has been cleared.
         val result = replace()
-        if (native == options) native = null
+        detachOptions(options)
         result
     }
 
@@ -94,6 +117,7 @@ actual class Statistics internal constructor(
     override fun close() = attachmentGuard.withLock {
         if (tryClose()) {
             native = null
+            clonedAttachments.clear()
         }
     }
 

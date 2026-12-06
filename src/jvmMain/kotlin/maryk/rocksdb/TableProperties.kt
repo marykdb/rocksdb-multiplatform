@@ -3,6 +3,7 @@ package maryk.rocksdb
 actual class TableProperties internal constructor(
     internal val delegate: org.rocksdb.TableProperties
 ) {
+    private val columnFamilyNameValue = delegate.columnFamilyName?.copyOf()
     private val userProperties = delegate.userCollectedProperties.toMap()
     private val readablePropertiesValue = delegate.readableProperties.toMap()
 
@@ -27,7 +28,8 @@ actual class TableProperties internal constructor(
     actual fun formatVersion(): Long = delegate.formatVersion
     actual fun columnFamilyId(): Long = delegate.columnFamilyId
     actual fun columnFamilyName(): String? =
-        delegate.columnFamilyName?.let { String(it) }
+        columnFamilyNameValue?.let { String(it) }
+    actual fun columnFamilyNameBytes(): ByteArray? = columnFamilyNameValue?.copyOf()
     actual fun creationTime(): Long = delegate.creationTime
     actual fun oldestKeyTime(): Long = delegate.oldestKeyTime
     actual fun slowCompressionEstimatedDataSize(): Long =

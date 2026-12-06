@@ -14,6 +14,12 @@ expect class ColumnFamilyOptions() : RocksObject {
      */
     fun setTableFormatConfig(tableFormatConfig: TableFormatConfig): ColumnFamilyOptions
 
+    /** Returns the attached SST partitioner, or null if none was set. */
+    fun sstPartitionerFactory(): SstPartitionerFactory?
+
+    /** Returns the attached compaction limiter, or null if none was set. */
+    fun compactionThreadLimiter(): ConcurrentTaskLimiter?
+
     /**
      * The minimum number of write buffers that will be merged together
      * before writing to storage.  If set to 1, then
@@ -200,6 +206,9 @@ expect class ColumnFamilyOptions() : RocksObject {
         compactionFilterFactory: AbstractCompactionFilterFactory<out AbstractCompactionFilter<*>>
     ): ColumnFamilyOptions
 
+    /** Returns the attached factory, or null if none was set. */
+    fun compactionFilterFactory(): AbstractCompactionFilterFactory<out AbstractCompactionFilter<*>>?
+
     /**
      * This prefix-extractor uses the first n bytes of a key as its prefix.
      *
@@ -212,6 +221,9 @@ expect class ColumnFamilyOptions() : RocksObject {
      * @return the reference to the current option.
      */
     fun useFixedLengthPrefixExtractor(n: Int): ColumnFamilyOptions
+
+    /** Uses up to [n] bytes for the prefix; a shorter key is its own prefix. */
+    fun useCappedPrefixExtractor(n: Int): ColumnFamilyOptions
 
     /**
      * The ratio between the total size of level-(L+1) files and the total

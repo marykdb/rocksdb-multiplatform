@@ -12,6 +12,13 @@ class OptionsUtilJvmTest {
     init { loadRocksDBLibrary() }
 
     @Test
+    fun latestLoadExcludesDroppedFamiliesEvenWhenTheyAppearInOptions() =
+        assertLatestOptionsUseManifestFamilies(
+            readFile = { File(it).readBytes() },
+            writeFile = { path, contents -> File(path).writeBytes(contents) },
+        )
+
+    @Test
     fun refusesUnresolvedOrLossyMergeOperatorsBeforePublishingOptions() {
         val path = createTestDBFolder("jvm-options-unresolved")
         File(path).mkdirs()

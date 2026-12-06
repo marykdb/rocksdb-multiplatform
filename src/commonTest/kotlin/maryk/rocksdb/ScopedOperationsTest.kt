@@ -43,6 +43,56 @@ class ScopedOperationsTest {
     }
 
     @Test
+    fun fileDeletionScopeBalancesNestedHoldsWhenTheCallbackFails() {
+        openRocksDB(createTestDBFolder("scoped-file-deletions")).use { db ->
+            val property = "rocksdb.is-file-deletions-enabled"
+            val failure = IllegalStateException("copy interrupted")
+            assertEquals(1L, db.getLongProperty(property))
+            val result = db.withFileDeletionsDisabled {
+                assertEquals(0L, db.getLongProperty(property))
+                assertSame(failure, assertFailsWith<IllegalStateException> {
+                    db.withFileDeletionsDisabled {
+                        assertEquals(0L, db.getLongProperty(property))
+                        throw failure
+                    }
+                })
+                assertEquals(0L, db.getLongProperty(property))
+                "finished"
+            }
+            assertEquals("finished", result)
+            assertEquals(1L, db.getLongProperty(property))
+        }
+    }
+
+    @Test
+    fun batchSavePointScopesKeepSuccessfulChangesAndRollBackFailedChanges() {
+        WriteBatch().use(::verifyBatchSavePoints)
+        WriteBatchWithIndex().use(::verifyBatchSavePoints)
+    }
+
+    private fun verifyBatchSavePoints(batch: WriteBatchInterface) {
+        val failure = IllegalStateException("cannot append")
+        val value = byteArrayOf(1)
+        batch.put(byteArrayOf(1), value)
+        batch.setSavePoint()
+        assertEquals("kept", batch.withSavePoint {
+            batch.put(byteArrayOf(2), value)
+            assertSame(failure, assertFailsWith<IllegalStateException> {
+                batch.withSavePoint {
+                    batch.put(byteArrayOf(3), value)
+                    throw failure
+                }
+            })
+            assertEquals(2, batch.count())
+            "kept"
+        })
+        assertEquals(2, batch.count())
+        batch.rollbackToSavePoint()
+        assertEquals(1, batch.count())
+        assertFailsWith<RocksDBException> { batch.popSavePoint() }
+    }
+
+    @Test
     fun pessimisticCommitAndRollbackCloseOnlyOwnedResources() {
         Options().setCreateIfMissing(true).use { options ->
             TransactionDBOptions().use { dbOptions ->

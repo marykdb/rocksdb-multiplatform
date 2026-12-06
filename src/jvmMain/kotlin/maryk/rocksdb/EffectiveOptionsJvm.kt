@@ -5,30 +5,20 @@ import java.lang.reflect.Method
 
 actual fun RocksDB.effectiveDBOptions(): Map<String, String> {
     check(isOwningHandle()) { "Database handle is closed or borrowed" }
-    return effectiveOptionSnapshot(Jni1181OptionStrings.database(nativeHandle), effectiveDBOptionKeys)
+    return effectiveOptionSnapshot(RocksJavaAccess.databaseOptions(nativeHandle), effectiveDBOptionKeys)
 }
 
 actual fun RocksDB.effectiveColumnFamilyOptions(columnFamilyHandle: ColumnFamilyHandle?): Map<String, String> {
-    check(isOwningHandle()) { "Database handle is closed or borrowed" }
-    val familyNativeHandle = columnFamilyHandle?.let { family ->
-        require(ownsColumnFamily(family)) {
-            "Column family belongs to a different database."
-        }
-        if (family === getDefaultColumnFamily()) {
-            0L
-        } else {
-            check(family.isOwningHandle()) { "Column family handle is closed" }
-            family.nativeHandle
-        }
-    } ?: 0L
+    checkBufferDatabaseHandles(columnFamilyHandle)
+    val familyNativeHandle = columnFamilyHandle?.takeUnless { it === getDefaultColumnFamily() }?.nativeHandle ?: 0L
     return effectiveOptionSnapshot(
-        Jni1181OptionStrings.columnFamily(nativeHandle, familyNativeHandle),
+        RocksJavaAccess.columnFamilyOptions(nativeHandle, familyNativeHandle),
         effectiveColumnFamilyOptionKeys,
     )
 }
 
-private fun RocksDB.ownsColumnFamily(family: ColumnFamilyHandle): Boolean {
-    val owner = Jni1181OptionStrings.ownerOf(family) ?: return false
+internal fun RocksDB.ownsColumnFamily(family: ColumnFamilyHandle): Boolean {
+    val owner = RocksJavaAccess.ownerOf(family) ?: return false
     if (owner === this) return true
     if (this !is OptimisticTransactionDB || owner.isOwningHandle()) return false
 
@@ -36,14 +26,21 @@ private fun RocksDB.ownsColumnFamily(family: ColumnFamilyHandle): Boolean {
     return getBaseDB().use { base -> owner.nativeHandle == base.nativeHandle }
 }
 
+internal fun RocksDB.isBorrowedDefaultFamily(family: ColumnFamilyHandle): Boolean =
+    family === getDefaultColumnFamily() && family.nativeHandle == RocksJavaAccess.defaultFamily(nativeHandle)
+
+internal fun ColumnFamilyHandle.isLiveBorrowedDefaultFamily(): Boolean {
+    val db = RocksJavaAccess.ownerOf(this) ?: return false
+    return db.isOwningHandle() && db.isBorrowedDefaultFamily(this)
+}
+
 /**
- * These are the existing serialized-option JNI entry points in the pinned 11.8.1
- * artifacts. Bypass Java's mutable-option utility parser: it rejects the engine's
- * unsigned representation of the supported -2 compaction-age sentinel. Handles
- * come from the public RocksObject getter. The Java handle's database reference
- * is used to validate ownership before passing a family to JNI.
+ * The pinned Java binding exposes serialized options and the internal default-family
+ * pointer through private JNI methods. An owning default handle from a named open
+ * retains its pointer after close, so compare with the DB-owned pointer before
+ * accepting a non-owning default handle.
  */
-private object Jni1181OptionStrings {
+private object RocksJavaAccess {
     private val databaseMethod: Method by lazy {
         RocksDB::class.java.getDeclaredMethod("getDBOptions", java.lang.Long.TYPE).apply { isAccessible = true }
     }
@@ -51,19 +48,24 @@ private object Jni1181OptionStrings {
         RocksDB::class.java.getDeclaredMethod("getOptions", java.lang.Long.TYPE, java.lang.Long.TYPE)
             .apply { isAccessible = true }
     }
+    private val defaultFamilyMethod: Method by lazy {
+        RocksDB::class.java.getDeclaredMethod("getDefaultColumnFamily", java.lang.Long.TYPE)
+            .apply { isAccessible = true }
+    }
     private val columnFamilyOwner by lazy {
         ColumnFamilyHandle::class.java.declaredFields.single { it.type == RocksDB::class.java }
             .apply { isAccessible = true }
     }
 
-    fun database(databaseHandle: Long): String = invoke(databaseMethod, databaseHandle)
-    fun columnFamily(databaseHandle: Long, familyHandle: Long): String =
-        invoke(columnFamilyMethod, databaseHandle, familyHandle)
+    fun databaseOptions(databaseHandle: Long): String = invoke(databaseMethod, databaseHandle) as String
+    fun columnFamilyOptions(databaseHandle: Long, familyHandle: Long): String =
+        invoke(columnFamilyMethod, databaseHandle, familyHandle) as String
+    fun defaultFamily(databaseHandle: Long): Long = invoke(defaultFamilyMethod, databaseHandle) as Long
 
     fun ownerOf(handle: ColumnFamilyHandle): RocksDB? = columnFamilyOwner.get(handle) as RocksDB?
 
-    private fun invoke(method: Method, vararg handles: Long): String = try {
-        method.invoke(null, *handles.toTypedArray()) as String
+    private fun invoke(method: Method, vararg handles: Long): Any = try {
+        method.invoke(null, *handles.toTypedArray())
     } catch (error: InvocationTargetException) {
         throw error.cause ?: error
     }

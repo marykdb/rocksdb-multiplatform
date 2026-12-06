@@ -11,9 +11,13 @@ actual fun wrapByteBuffer(bytes: ByteArray, memSafeByteBuffer: (buffer: ByteBuff
 actual fun duplicateByteBuffer(byteBuffer: ByteBuffer, memSafeByteBuffer: (buffer: ByteBuffer) -> Unit) = memSafeByteBuffer(byteBuffer.duplicate())
 
 actual fun ByteBuffer.flip() {
-    this.flip()
+    (this as Buffer).flip()
 }
 
 actual fun ByteBuffer.limit(newLimit: Int) {
-    this.limit(newLimit)
+    (this as Buffer).limit(newLimit)
+}
+
+actual fun ByteBuffer.position(newPosition: Int) {
+    (this as Buffer).position(newPosition)
 }

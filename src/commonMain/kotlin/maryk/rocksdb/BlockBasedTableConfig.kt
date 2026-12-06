@@ -58,6 +58,10 @@ expect class BlockBasedTableConfig() : TableFormatConfig {
     fun setFormatVersion(formatVersion: Int): BlockBasedTableConfig
     fun formatVersion(): Int
 
+    /** Controls prefix sharing in format 8+ data and index blocks with delta encoding enabled. */
+    fun setOptimizeKeyCommonPrefix(optimizeKeyCommonPrefix: OptimizeKeyCommonPrefix): BlockBasedTableConfig
+    fun optimizeKeyCommonPrefix(): OptimizeKeyCommonPrefix
+
     fun setChecksumType(checksumType: ChecksumType): BlockBasedTableConfig
     fun checksumType(): ChecksumType
 

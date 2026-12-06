@@ -1,6 +1,7 @@
 @file:OptIn(kotlinx.cinterop.UnsafeNumber::class)
 package maryk.rocksdb
 
+import cnames.structs.rocksdb_compactionjobinfo_t
 import cnames.structs.rocksdb_table_properties_collection_t
 import kotlinx.cinterop.*
 import maryk.asSizeT
@@ -85,27 +86,46 @@ actual fun RocksDB.approximateSizes(columnFamilyHandle: ColumnFamilyHandle?, ran
 
 actual fun RocksDB.compactFiles(options: CompactionOptions, inputFileNames: List<String>, outputLevel: Int, outputPathId: Int): List<String> =
     compactFiles(options, null, inputFileNames, outputLevel, outputPathId)
-actual fun RocksDB.compactFiles(options: CompactionOptions, columnFamilyHandle: ColumnFamilyHandle?, inputFileNames: List<String>, outputLevel: Int, outputPathId: Int): List<String> = memScoped {
+actual fun RocksDB.compactFiles(options: CompactionOptions, columnFamilyHandle: ColumnFamilyHandle?, inputFileNames: List<String>, outputLevel: Int, outputPathId: Int): List<String> =
+    runCompactFiles(options, columnFamilyHandle, inputFileNames, outputLevel, outputPathId, null)
+
+actual fun RocksDB.compactFilesWithInfo(
+    options: CompactionOptions, inputFileNames: List<String>, outputLevel: Int, outputPathId: Int,
+): CompactFilesResult = compactFilesWithInfo(options, null, inputFileNames, outputLevel, outputPathId)
+
+actual fun RocksDB.compactFilesWithInfo(
+    options: CompactionOptions, columnFamilyHandle: ColumnFamilyHandle?,
+    inputFileNames: List<String>, outputLevel: Int, outputPathId: Int,
+): CompactFilesResult {
+    val info = requireNotNull(rocksdb_compactionjobinfo_create()) { "Unable to allocate RocksDB compaction job info" }
+    try {
+        val outputs = runCompactFiles(options, columnFamilyHandle, inputFileNames, outputLevel, outputPathId, info)
+        return CompactFilesResult(outputs, CompactionJobInfo(info))
+    } finally {
+        rocksdb_compactionjobinfo_destroy(info)
+    }
+}
+
+private fun RocksDB.runCompactFiles(
+    options: CompactionOptions, columnFamilyHandle: ColumnFamilyHandle?,
+    inputFileNames: List<String>, outputLevel: Int, outputPathId: Int,
+    jobInfo: CPointer<rocksdb_compactionjobinfo_t>?,
+): List<String> = memScoped {
     checkOwningHandle()
     options.checkOwningHandle()
     columnFamilyHandle?.let(::checkOpenColumnFamily)
     require(inputFileNames.none { '\u0000' in it }) { "SST filename contains NUL" }
-    val config = requireNotNull(rocksdb_compaction_options_create())
+    val inputs = allocArray<CPointerVar<ByteVar>>(maxOf(1, inputFileNames.size))
+    inputFileNames.forEachIndexed { i, name -> inputs[i] = name.checkedNativePath().cstr.getPointer(this) }
+    val outputs = alloc<CPointerVar<CPointerVar<ByteVar>>>().apply { value = null }
+    val count = alloc<size_tVar>().apply { value = 0.convert() }
     try {
-        rocksdb_compaction_options_set_compression(config, options.compression().value.toInt())
-        rocksdb_compaction_options_set_output_file_size_limit(config, options.outputFileSizeLimit().let { if (it == -1L) ULong.MAX_VALUE else it.toULong() })
-        rocksdb_compaction_options_set_max_subcompactions(config, options.maxSubcompactions().toUInt())
-        val inputs = allocArray<CPointerVar<ByteVar>>(maxOf(1, inputFileNames.size))
-        inputFileNames.forEachIndexed { i, name -> inputs[i] = name.checkedNativePath().cstr.getPointer(this) }
-        val outputs = alloc<CPointerVar<CPointerVar<ByteVar>>>().apply { value = null }
-        val count = alloc<size_tVar>().apply { value = 0.convert() }
-        try {
-            wrapWithErrorThrower {
-                rocksdb_compact_files_cf(native, columnFamilyHandle?.native, config, inputs, inputFileNames.size.asSizeT(), outputLevel, outputPathId, outputs.ptr, count.ptr, null, it)
-            }
-            List(sizeTToInt(count.value, "compaction output count")) { requireNotNull(outputs.value?.get(it)).toKString() }
-        } finally { rocksdb_compact_files_output_file_names_destroy(outputs.value, count.value) }
-    } finally { rocksdb_compaction_options_destroy(config) }
+        wrapWithErrorThrower {
+            rocksdb_compact_files_cf(native, columnFamilyHandle?.native, options.native, inputs,
+                inputFileNames.size.asSizeT(), outputLevel, outputPathId, outputs.ptr, count.ptr, jobInfo, it)
+        }
+        List(sizeTToInt(count.value, "compaction output count")) { requireNotNull(outputs.value?.get(it)).toKString() }
+    } finally { rocksdb_compact_files_output_file_names_destroy(outputs.value, count.value) }
 }
 
 actual fun RocksDB.approximateMemTableStats(range: Range, columnFamilyHandle: ColumnFamilyHandle?): MemTableStats = memScoped {

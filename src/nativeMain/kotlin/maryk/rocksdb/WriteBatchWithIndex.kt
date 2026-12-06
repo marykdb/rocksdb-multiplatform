@@ -341,7 +341,7 @@ actual class WriteBatchWithIndex(
         checkOpenHandle()
         wrapWithErrorThrower { error ->
             key.usePointer { keyPointer ->
-                rocksdb.rocksdb_writebatch_wi_singledelete(native, keyPointer, key.size.asSizeT(), error)
+                rocksdb.rocksdb_writebatch_wi_singledelete_checked(native, keyPointer, key.size.asSizeT(), error)
             }
         }
     }
@@ -350,7 +350,7 @@ actual class WriteBatchWithIndex(
         withColumnFamilyWrite(columnFamilyHandle) {
             wrapWithErrorThrower { error ->
                 key.usePointer { keyPointer ->
-                    rocksdb.rocksdb_writebatch_wi_singledelete_cf(
+                    rocksdb.rocksdb_writebatch_wi_singledelete_cf_checked(
                         native,
                         columnFamilyHandle.native,
                         keyPointer,
@@ -370,7 +370,7 @@ actual class WriteBatchWithIndex(
         checkOpenHandle()
         wrapWithErrorThrower { error ->
             usePointers(key, value) { keyPointer, valuePointer ->
-                rocksdb.rocksdb_writebatch_wi_put(
+                rocksdb.rocksdb_writebatch_wi_put_checked(
                     native,
                     keyPointer,
                     key.size.asSizeT(),
@@ -386,7 +386,7 @@ actual class WriteBatchWithIndex(
         withColumnFamilyWrite(columnFamilyHandle) {
             wrapWithErrorThrower { error ->
                 usePointers(key, value) { keyPointer, valuePointer ->
-                    rocksdb.rocksdb_writebatch_wi_put_cf(
+                    rocksdb.rocksdb_writebatch_wi_put_cf_checked(
                         native,
                         columnFamilyHandle.native,
                         keyPointer,
@@ -403,7 +403,7 @@ actual class WriteBatchWithIndex(
         checkOpenHandle()
         wrapWithErrorThrower { error ->
             usePointers(key, value) { keyPointer, valuePointer ->
-                rocksdb.rocksdb_writebatch_wi_merge(
+                rocksdb.rocksdb_writebatch_wi_merge_checked(
                     native,
                     keyPointer,
                     key.size.asSizeT(),
@@ -419,7 +419,7 @@ actual class WriteBatchWithIndex(
         withColumnFamilyWrite(columnFamilyHandle) {
             wrapWithErrorThrower { error ->
                 usePointers(key, value) { keyPointer, valuePointer ->
-                    rocksdb.rocksdb_writebatch_wi_merge_cf(
+                    rocksdb.rocksdb_writebatch_wi_merge_cf_checked(
                         native,
                         columnFamilyHandle.native,
                         keyPointer,
@@ -436,7 +436,7 @@ actual class WriteBatchWithIndex(
         checkOpenHandle()
         wrapWithErrorThrower { error ->
             key.usePointer { keyPointer ->
-                rocksdb.rocksdb_writebatch_wi_delete(native, keyPointer, key.size.asSizeT(), error)
+                rocksdb.rocksdb_writebatch_wi_delete_checked(native, keyPointer, key.size.asSizeT(), error)
             }
         }
     }
@@ -445,7 +445,7 @@ actual class WriteBatchWithIndex(
         withColumnFamilyWrite(columnFamilyHandle) {
             wrapWithErrorThrower { error ->
                 key.usePointer { keyPointer ->
-                    rocksdb.rocksdb_writebatch_wi_delete_cf(
+                    rocksdb.rocksdb_writebatch_wi_delete_cf_checked(
                         native,
                         columnFamilyHandle.native,
                         keyPointer,
@@ -460,7 +460,7 @@ actual class WriteBatchWithIndex(
         checkOpenHandle()
         wrapWithErrorThrower { error ->
             usePointers(beginKey, endKey) { beginPointer, endPointer ->
-                rocksdb.rocksdb_writebatch_wi_delete_range(
+                rocksdb.rocksdb_writebatch_wi_delete_range_checked(
                     native,
                     beginPointer,
                     beginKey.size.asSizeT(),
@@ -477,7 +477,7 @@ actual class WriteBatchWithIndex(
         columnFamilyHandle.checkOwningHandle()
         wrapWithErrorThrower { error ->
             usePointers(beginKey, endKey) { beginPointer, endPointer ->
-                rocksdb.rocksdb_writebatch_wi_delete_range_cf(
+                rocksdb.rocksdb_writebatch_wi_delete_range_cf_checked(
                     native,
                     columnFamilyHandle.native,
                     beginPointer,
@@ -494,7 +494,7 @@ actual class WriteBatchWithIndex(
         checkOpenHandle()
         wrapWithErrorThrower { error ->
             blob.usePointer { blobPointer ->
-                rocksdb.rocksdb_writebatch_wi_put_log_data(native, blobPointer, blob.size.asSizeT(), error)
+                rocksdb.rocksdb_writebatch_wi_put_log_data_checked(native, blobPointer, blob.size.asSizeT(), error)
             }
         }
     }

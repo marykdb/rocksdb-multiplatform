@@ -289,12 +289,9 @@ class OptimisticTransactionTest : AbstractTransactionTest() {
         val columnFamilyHandles = mutableListOf<ColumnFamilyHandle>()
 
         val optimisticTxnDb = try {
-            openOptimisticTransactionDB(
-                options,
-                dbFolder,
-                columnFamilyDescriptors,
-                columnFamilyHandles
-            )
+            defaultCfOptions.use {
+                openOptimisticTransactionDB(options, dbFolder, columnFamilyDescriptors, columnFamilyHandles)
+            }
         } catch (e: RocksDBException) {
             testCfOptions.close()
             options.close()
@@ -334,6 +331,7 @@ class OptimisticTransactionTest : AbstractTransactionTest() {
             writeOptions.close()
             columnFamilyHandles.forEach { it.close() }
             optimisticTxnDb.close()
+            columnFamilyOptions.close()
             options.close()
         }
     }

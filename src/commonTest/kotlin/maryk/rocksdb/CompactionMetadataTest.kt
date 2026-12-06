@@ -42,6 +42,8 @@ class CompactionMetadataTest {
                 }
         }
         val info = assertNotNull(completed.load())
+        assertEquals(StatusCode.Ok, info.status().getCode())
+        assertEquals(StatusSubCode.None, info.status().getSubCode())
         assertContentEquals("default".encodeToByteArray(), info.columnFamilyName())
         assertTrue(info.threadId() > 0)
         assertTrue(info.jobId() >= 0)

@@ -100,6 +100,7 @@ import rocksdb.rocksdb_options_set_memtable_huge_page_size
 import rocksdb.rocksdb_options_set_memtable_prefix_bloom_size_ratio
 import rocksdb.rocksdb_options_set_min_write_buffer_number_to_merge
 import rocksdb.rocksdb_options_set_num_levels
+import rocksdb.rocksdb_get_options_from_string
 import rocksdb.rocksdb_options_set_prefix_extractor
 import rocksdb.rocksdb_options_set_target_file_size_base
 import rocksdb.rocksdb_options_set_target_file_size_multiplier
@@ -118,8 +119,31 @@ actual class ColumnFamilyOptions private constructor(
     private var ownedComparator: AbstractComparator? = null
     private var compactionFilter: AbstractCompactionFilter<out AbstractSlice<*>>? = null
     private var compactionFilterFactory: AbstractCompactionFilterFactory<out AbstractCompactionFilter<*>>? = null
+    internal var configuredSstPartitionerFactory: SstPartitionerFactory? = null
+    internal var configuredCompactionThreadLimiter: ConcurrentTaskLimiter? = null
 
     actual constructor() : this(requireNotNull(rocksdb_options_create()) { "Unable to allocate RocksDB column-family options" })
+
+    internal fun copyNativeOptions(): ColumnFamilyOptions {
+        checkOwningHandle()
+        val copy = ColumnFamilyOptions(copyOptionsHandle(native))
+        try {
+            copy.ownedComparator = retainComparator()
+            copy.fifoCompactionOptions = fifoCompactionOptions
+            copy.universalCompactionOptions = universalCompactionOptions
+            copy.hasConfiguredCompressionOptions = hasConfiguredCompressionOptions
+            copy.hasConfiguredBottommostCompressionOptions = hasConfiguredBottommostCompressionOptions
+            copy.tableFormatConfig = tableFormatConfig
+            copy.compactionFilter = compactionFilter
+            copy.compactionFilterFactory = compactionFilterFactory
+            copy.configuredSstPartitionerFactory = configuredSstPartitionerFactory
+            copy.configuredCompactionThreadLimiter = configuredCompactionThreadLimiter
+            return copy
+        } catch (failure: Throwable) {
+            copy.close()
+            throw failure
+        }
+    }
 
     companion object {
         internal fun wrap(native: CPointer<rocksdb_options_t>, owning: Boolean): ColumnFamilyOptions {
@@ -143,6 +167,8 @@ actual class ColumnFamilyOptions private constructor(
             tableFormatConfig = null
             compactionFilter = null
             compactionFilterFactory = null
+            configuredSstPartitionerFactory = null
+            configuredCompactionThreadLimiter = null
             super.close()
         }
     }
@@ -152,8 +178,23 @@ actual class ColumnFamilyOptions private constructor(
         return ownedComparator?.also { it.retainNativeOwner() }
     }
 
+    internal fun checkOpenForDescriptor() {
+        checkOwningHandle()
+        compactionFilter.checkConfiguredCompactionFilter()
+    }
+
     internal fun retainedNativeReferences(): List<Any> =
         listOfNotNull(compactionFilter, compactionFilterFactory)
+
+    actual fun sstPartitionerFactory(): SstPartitionerFactory? {
+        checkOwningHandle()
+        return configuredSstPartitionerFactory
+    }
+
+    actual fun compactionThreadLimiter(): ConcurrentTaskLimiter? {
+        checkOwningHandle()
+        return configuredCompactionThreadLimiter
+    }
 
     actual fun setTableFormatConfig(tableFormatConfig: TableFormatConfig): ColumnFamilyOptions {
         checkOwningHandle()
@@ -288,9 +329,24 @@ actual class ColumnFamilyOptions private constructor(
         return this
     }
 
+    actual fun compactionFilterFactory(): AbstractCompactionFilterFactory<out AbstractCompactionFilter<*>>? {
+        checkOwningHandle()
+        return compactionFilterFactory
+    }
+
     actual fun useFixedLengthPrefixExtractor(n: Int): ColumnFamilyOptions {
         checkOwningHandle()
         rocksdb_options_set_prefix_extractor(native, rocksdb_slicetransform_create_fixed_prefix(n.asSizeT()))
+        return this
+    }
+
+    actual fun useCappedPrefixExtractor(n: Int): ColumnFamilyOptions {
+        checkOwningHandle()
+        require(n >= 0) { "Prefix length must not be negative" }
+        // The bundled C API has no dedicated factory for this built-in transform.
+        wrapWithErrorThrower { error ->
+            rocksdb_get_options_from_string(native, "prefix_extractor=capped:$n", native, error)
+        }
         return this
     }
 

@@ -3,10 +3,10 @@ package maryk.rocksdb
 actual typealias TtlDB = org.rocksdb.TtlDB
 
 actual fun openTtlDB(options: Options, dbPath: String): TtlDB =
-    org.rocksdb.TtlDB.open(options, dbPath)
+    org.rocksdb.TtlDB.open(options.validateOpenOptions(), dbPath)
 
 actual fun openTtlDB(options: Options, dbPath: String, ttl: Int, readOnly: Boolean): TtlDB =
-    org.rocksdb.TtlDB.open(options, dbPath, ttl, readOnly)
+    org.rocksdb.TtlDB.open(options.validateOpenOptions(), dbPath, ttl, readOnly)
 
 actual fun openTtlDB(
     options: DBOptions,
@@ -15,6 +15,8 @@ actual fun openTtlDB(
     columnFamilyHandles: MutableList<ColumnFamilyHandle>,
     ttlValues: List<Int>,
     readOnly: Boolean
-): TtlDB = openWithColumnFamilyHandles(columnFamilyHandles) { handles ->
-    org.rocksdb.TtlDB.open(options, dbPath, columnFamilyDescriptors, handles, ttlValues, readOnly)
+): TtlDB = openWithColumnFamilyHandles(columnFamilyDescriptors, columnFamilyHandles) { handles ->
+    org.rocksdb.TtlDB.open(
+        options.validateOpenOptions(columnFamilyDescriptors), dbPath, columnFamilyDescriptors, handles, ttlValues, readOnly,
+    )
 }

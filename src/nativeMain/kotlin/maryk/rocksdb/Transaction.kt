@@ -130,23 +130,6 @@ private inline fun writeFromBuffers(
     value.position = value.limit
 }
 
-private fun concatParts(parts: Array<ByteArray>, label: String): ByteArray {
-    require(parts.isNotEmpty()) { "$label parts must not be empty" }
-    var totalSize = 0
-    for (part in parts) {
-        require(part.size <= Int.MAX_VALUE - totalSize) { "$label parts are too large" }
-        totalSize += part.size
-    }
-
-    val result = ByteArray(totalSize)
-    var offset = 0
-    for (part in parts) {
-        part.copyInto(result, offset)
-        offset += part.size
-    }
-    return result
-}
-
 private inline fun <T> usePinnedKeys(
     keys: List<ByteArray>,
     emptyKeyPointer: CPointer<ByteVar>,
@@ -348,7 +331,7 @@ actual class Transaction(
 
     internal fun clearPendingSnapshotNotifier(notifierState: Any) {
         val state = notifierState as? SnapshotNotifierState ?: return
-        pendingSnapshotNotifier.compareAndSet(state, null)
+        val _ = pendingSnapshotNotifier.compareAndSet(state, null)
         disposeUnusedSnapshotNotifier(state)
     }
 
@@ -520,6 +503,9 @@ actual class Transaction(
             }?.usePinnedSlice { it.toByteArray() }
         }
 
+    actual fun get(columnFamilyHandle: ColumnFamilyHandle, readOptions: ReadOptions, key: ByteArray): ByteArray? =
+        get(readOptions, columnFamilyHandle, key)
+
     actual fun get(readOptions: ReadOptions, key: ByteArray): ByteArray? =
         wrapWithNullErrorThrower { error ->
             checkOpenForRead(readOptions)
@@ -570,6 +556,17 @@ actual class Transaction(
 
     actual fun get(opt: ReadOptions, key: ByteBuffer, value: ByteBuffer): GetStatus =
         readIntoBuffer(key, value, notFoundMessage = "NotFound") { get(opt, it) }
+
+    @Throws(RocksDBException::class)
+    actual fun multiGet(readOptions: ReadOptions, keys: Array<ByteArray>): Array<ByteArray?> =
+        multiGetAsList(readOptions, keys.asList()).toTypedArray()
+
+    @Throws(RocksDBException::class)
+    actual fun multiGet(
+        readOptions: ReadOptions,
+        columnFamilyHandles: List<ColumnFamilyHandle>,
+        keys: Array<ByteArray>,
+    ): Array<ByteArray?> = multiGetAsList(readOptions, columnFamilyHandles, keys.asList()).toTypedArray()
 
     actual fun multiGetAsList(
         readOptions: ReadOptions,
@@ -624,6 +621,13 @@ actual class Transaction(
             }
         }
     } ?: emptyList()
+
+    actual fun multiGetAsList(
+        readOptions: ReadOptions,
+        columnFamilyHandle: ColumnFamilyHandle,
+        keys: List<ByteArray>
+    ): List<ByteArray?> =
+        multiGetAsList(readOptions, List(keys.size) { columnFamilyHandle }, keys)
 
     actual fun multiGetAsList(readOptions: ReadOptions, keys: List<ByteArray>): List<ByteArray?> =
         memScoped {
@@ -785,6 +789,17 @@ actual class Transaction(
     ): GetStatus = readIntoBuffer(key, value) {
         getForUpdate(readOptions, it, exclusive)
     }
+
+    @Throws(RocksDBException::class)
+    actual fun multiGetForUpdate(readOptions: ReadOptions, keys: Array<ByteArray>): Array<ByteArray?> =
+        multiGetForUpdateAsList(readOptions, keys.asList()).toTypedArray()
+
+    @Throws(RocksDBException::class)
+    actual fun multiGetForUpdate(
+        readOptions: ReadOptions,
+        columnFamilyHandles: List<ColumnFamilyHandle>,
+        keys: Array<ByteArray>,
+    ): Array<ByteArray?> = multiGetForUpdateAsList(readOptions, columnFamilyHandles, keys.asList()).toTypedArray()
 
     actual fun multiGetForUpdateAsList(
         readOptions: ReadOptions,
@@ -1270,6 +1285,14 @@ actual class Transaction(
                 )
             }
         }
+    }
+
+    actual fun deleteUntracked(columnFamilyHandle: ColumnFamilyHandle, keyParts: Array<ByteArray>) {
+        deleteUntracked(columnFamilyHandle, concatParts(keyParts, "key"))
+    }
+
+    actual fun deleteUntracked(keyParts: Array<ByteArray>) {
+        deleteUntracked(concatParts(keyParts, "key"))
     }
 
     actual fun putLogData(logData: ByteArray) {

@@ -13,12 +13,18 @@ actual object OptionsUtil {
     ) {
         check(configOptions.isOwningHandle()) { "RocksDB config options are closed." }
         // RocksJava exposes the environment setter, but no getter or file reader for its Env.
-        val filename = try {
-            getLatestOptionsFileName(dbPath, getDefaultEnv())
-        } catch (failure: RocksDBException) {
-            throw cannotInspectOptions(dbPath, failure)
+        val filename = latestHostOptionsFileName(dbPath)
+        val selected = mutableListOf<ColumnFamilyDescriptor>()
+        val familyNames = DBOptions().use { options ->
+            try {
+                org.rocksdb.OptionsUtil.loadLatestOptions(configOptions, dbPath, options, selected)
+                selected.map { it.getName().toHexString() }.toSet()
+            } finally {
+                selected.forEach { it.getOptions().close() }
+            }
         }
-        loadOptionsFromFile(configOptions, File(dbPath, filename).path, dbOptions, columnFamilyDescriptors)
+        verifyLatestOptionsFile(filename, latestHostOptionsFileName(dbPath), dbPath)
+        loadInspectedOptions(configOptions, File(dbPath, filename).path, dbOptions, columnFamilyDescriptors, familyNames)
     }
 
     @Throws(RocksDBException::class)
@@ -28,8 +34,11 @@ actual object OptionsUtil {
         env: Env,
         configureColumnFamily: (ColumnFamilyDescriptor) -> Unit,
     ): LoadedOptions {
-        val filename = getLatestOptionsFileName(dbPath, env)
-        return loadOptionsFromFile(configOptions, "$dbPath/$filename", configureColumnFamily)
+        check(configOptions.isOwningHandle()) { "RocksDB config options are closed." }
+        env.checkOpenEnvironment()
+        return loadOwnedOptions(configureColumnFamily) { options, descriptors ->
+            org.rocksdb.OptionsUtil.loadLatestOptions(configOptions, dbPath, options, descriptors)
+        }
     }
 
     @Throws(RocksDBException::class)
@@ -38,6 +47,14 @@ actual object OptionsUtil {
         optionsFilePath: String,
         dbOptions: DBOptions,
         columnFamilyDescriptors: MutableList<ColumnFamilyDescriptor>
+    ) = loadInspectedOptions(configOptions, optionsFilePath, dbOptions, columnFamilyDescriptors)
+
+    private fun loadInspectedOptions(
+        configOptions: ConfigOptions,
+        optionsFilePath: String,
+        dbOptions: DBOptions,
+        columnFamilyDescriptors: MutableList<ColumnFamilyDescriptor>,
+        selectedFamilyNames: Set<String>? = null,
     ) {
         check(configOptions.isOwningHandle()) { "RocksDB config options are closed." }
         val hostFile = File(optionsFilePath)
@@ -63,7 +80,17 @@ actual object OptionsUtil {
                     }
                     throw failure
                 }
-                validateStoredOptions(bytes, optionsFilePath, descriptors.size)
+                validateStoredOptions(bytes, optionsFilePath, descriptors, selectedFamilyNames)
+                if (selectedFamilyNames != null) {
+                    val loaded = descriptors.iterator()
+                    while (loaded.hasNext()) {
+                        val descriptor = loaded.next()
+                        if (descriptor.getName().toHexString() !in selectedFamilyNames) {
+                            loaded.remove()
+                            descriptor.getOptions().close()
+                        }
+                    }
+                }
             }, load = loadSnapshot)
         } finally {
             snapshot.delete()
@@ -92,12 +119,21 @@ actual object OptionsUtil {
         RocksDBException("Cannot inspect OPTIONS at '$path'. Load a specific file with explicit callback configuration.")
             .also { if (cause != null) it.initCause(cause) }
 
-    private fun validateStoredOptions(bytes: ByteArray, path: String, descriptorCount: Int) {
+    private fun validateStoredOptions(
+        bytes: ByteArray,
+        path: String,
+        descriptors: List<ColumnFamilyDescriptor>,
+        selectedFamilyNames: Set<String>?,
+    ) {
         val stored = parseStoredColumnFamilyOptions(bytes, path, inspectComparators = false)
-        if (stored.size != descriptorCount) {
+        if (stored.size != descriptors.size) {
             throw RocksDBException("Stored and loaded column-family counts differ in '$path'.")
         }
-        for (family in stored) {
+        if (selectedFamilyNames != null) {
+            verifyLatestOptionsFamilies(selectedFamilyNames, descriptors.map { it.getName().toHexString() }, path)
+        }
+        for ((index, family) in stored.withIndex()) {
+            if (selectedFamilyNames != null && descriptors[index].getName().toHexString() !in selectedFamilyNames) continue
             family.mergeOperator?.decodeToString()?.let {
                 checkStoredMergeOperator(it, family.mergeOperatorKey == "merge_operator.id")
             }
@@ -105,8 +141,16 @@ actual object OptionsUtil {
     }
 
     @Throws(RocksDBException::class)
-    actual fun getLatestOptionsFileName(dbPath: String, env: Env): String =
-        org.rocksdb.OptionsUtil.getLatestOptionsFileName(dbPath, env)
+    actual fun getLatestOptionsFileName(dbPath: String, env: Env): String {
+        env.checkOpenEnvironment()
+        return org.rocksdb.OptionsUtil.getLatestOptionsFileName(dbPath, env)
+    }
+
+    private fun latestHostOptionsFileName(dbPath: String): String = try {
+        getLatestOptionsFileName(dbPath, getDefaultEnv())
+    } catch (failure: RocksDBException) {
+        throw cannotInspectOptions(dbPath, failure)
+    }
 
     private fun loadDescriptors(
         config: ConfigOptions,

@@ -24,3 +24,10 @@ expect class OptimisticTransactionOptions() : RocksObject {
      */
     fun setSetSnapshot(setSnapshot: Boolean): OptimisticTransactionOptions
 }
+
+/**
+ * Sets the comparator used by the transaction's indexed write batch.
+ * Use the same ordering as the database. Keep [comparator] and these options
+ * open and unchanged until transactions started with these options close.
+ */
+expect fun OptimisticTransactionOptions.useComparator(comparator: AbstractComparator): OptimisticTransactionOptions

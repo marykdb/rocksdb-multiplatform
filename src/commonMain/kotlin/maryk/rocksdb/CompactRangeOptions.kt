@@ -109,4 +109,22 @@ expect class CompactRangeOptions() {
      * @return This CompactRangeOptions
      */
     fun setMaxSubcompactions(maxSubcompactions: Int): CompactRangeOptions
+
+    /**
+     * Requests cancellation of manual range compactions using these options.
+     * Call `setCanceled(false)` before sharing the options with a worker thread.
+     * Keep the options open until the compaction and cancellation calls return.
+     * The flag remains set until explicitly reset.
+     */
+    fun setCanceled(canceled: Boolean): CompactRangeOptions
+
+    /** Returns the current cancellation flag. */
+    fun canceled(): Boolean
+
+    /**
+     * Enables offline repair that drops values referencing missing blob files.
+     * Disabled by default.
+     */
+    fun setSkipMissingBlobFiles(skipMissingBlobFiles: Boolean): CompactRangeOptions
+    fun skipMissingBlobFiles(): Boolean
 }

@@ -333,9 +333,28 @@ fun KotlinNativeTarget.configureRocksdbPrebuilt(version: String, baseUrl: String
         }
     }
 
+    val versionHeaders = listOf(includeNestedRocksdbDir, includeRocksdbDir, includeDir).map { it.resolve("version.h") }
+    val cVersionHeader = project.layout.buildDirectory.file("generated/rocksdb/$targetName/maryk_rocksdb_version.h")
+    val generateVersionHeader = project.tasks.register("generateRocksdbVersionHeader$capitalizedName") {
+        dependsOn(downloadTask)
+        inputs.files(versionHeaders).withPathSensitivity(PathSensitivity.RELATIVE)
+        outputs.file(cVersionHeader)
+        doLast {
+            val source = versionHeaders.firstOrNull { it.isFile }?.readText().orEmpty()
+            val definitions = listOf("MAJOR", "MINOR", "PATCH").joinToString("\n") { field ->
+                val value = Regex("(?m)^#define\\s+ROCKSDB_$field[ \\t]+([0-9]+)\\b").find(source)?.groupValues?.get(1)
+                    ?: "-1"
+                "#define MARYK_ROCKSDB_BUNDLE_$field $value"
+            }
+            val header = cVersionHeader.get().asFile
+            header.parentFile.mkdirs()
+            header.writeText("$definitions\n")
+        }
+    }
+
     val interop = compilations.getByName("main").cinterops.maybeCreate("rocksdb").apply {
         defFile(interopDefinition.asFile)
-        includeDirs(project.files(includeDir, includeRocksdbDir, includeNestedRocksdbDir))
+        includeDirs(project.files(includeDir, includeRocksdbDir, includeNestedRocksdbDir, cVersionHeader.get().asFile.parentFile))
         compilerOpts(
             "-I${includeDir.absolutePath}",
             "-I${includeRocksdbDir.absolutePath}",
@@ -345,7 +364,8 @@ fun KotlinNativeTarget.configureRocksdbPrebuilt(version: String, baseUrl: String
     }
 
     project.tasks.named(interop.interopProcessingTaskName).configure {
-        dependsOn(downloadTask)
+        dependsOn(generateVersionHeader)
+        inputs.file(cVersionHeader)
         // Cinterop embeds these archives in its KLIB; header changes alone do not
         // detect replacement libraries with an unchanged C API.
         inputs.dir(libDir)

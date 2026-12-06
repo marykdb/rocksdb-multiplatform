@@ -1,5 +1,12 @@
 package maryk.rocksdb
 
+import maryk.rocksdb.OptionValueType.BOOLEAN
+import maryk.rocksdb.OptionValueType.DOUBLE
+import maryk.rocksdb.OptionValueType.INT
+import maryk.rocksdb.OptionValueType.INT_ARRAY
+import maryk.rocksdb.OptionValueType.LONG
+import maryk.rocksdb.OptionValueType.STRING
+
 /**
  * Independent snapshot of the portable scalar DB options currently in effect.
  * Keys use RocksDB's option-string names. This is a supported subset, not every
@@ -11,33 +18,83 @@ expect fun RocksDB.effectiveDBOptions(): Map<String, String>
 /**
  * Independent snapshot of the portable scalar mutable options for the supplied
  * column family, or the default family when null. Enum and structured settings
- * are omitted because JNI 11.8.1 cannot safely round-trip all of them. TTL and
+ * are omitted because RocksJava cannot safely round-trip all of them. TTL and
  * periodic-compaction engine-default sentinel values are represented as "-2".
  */
 expect fun RocksDB.effectiveColumnFamilyOptions(
     columnFamilyHandle: ColumnFamilyHandle? = null,
 ): Map<String, String>
 
-internal val effectiveDBOptionKeys = setOf(
-    "max_background_jobs", "max_background_compactions", "max_compaction_trigger_wakeup_seconds",
-    "avoid_flush_during_shutdown", "writable_file_max_buffer_size", "delayed_write_rate",
-    "max_total_wal_size", "delete_obsolete_files_period_micros", "stats_dump_period_sec",
-    "stats_persist_period_sec", "stats_history_buffer_size", "max_open_files", "bytes_per_sync",
-    "wal_bytes_per_sync", "strict_bytes_per_sync", "compaction_readahead_size", "daily_offpeak_time_utc",
+/** Value shapes used by the portable effective-option snapshots. */
+enum class OptionValueType { BOOLEAN, INT, LONG, DOUBLE, STRING, INT_ARRAY }
+
+/** Returns the option names and value shapes supported by [RocksDB.effectiveDBOptions]. */
+fun effectiveDBOptionTypes(): Map<String, OptionValueType> = dbOptionTypes.toMap()
+
+/** Returns the option names and value shapes supported by [RocksDB.effectiveColumnFamilyOptions]. */
+fun effectiveColumnFamilyOptionTypes(): Map<String, OptionValueType> = columnFamilyOptionTypes.toMap()
+
+private val dbOptionTypes = mapOf(
+    "max_background_jobs" to INT,
+    "max_background_compactions" to INT,
+    "max_compaction_trigger_wakeup_seconds" to LONG,
+    "avoid_flush_during_shutdown" to BOOLEAN,
+    "writable_file_max_buffer_size" to LONG,
+    "delayed_write_rate" to LONG,
+    "max_total_wal_size" to LONG,
+    "delete_obsolete_files_period_micros" to LONG,
+    "stats_dump_period_sec" to INT,
+    "stats_persist_period_sec" to INT,
+    "stats_history_buffer_size" to LONG,
+    "max_open_files" to INT,
+    "bytes_per_sync" to LONG,
+    "wal_bytes_per_sync" to LONG,
+    "strict_bytes_per_sync" to BOOLEAN,
+    "compaction_readahead_size" to LONG,
+    "daily_offpeak_time_utc" to STRING,
 )
 
-internal val effectiveColumnFamilyOptionKeys = setOf(
-    "write_buffer_size", "max_write_buffer_number", "arena_block_size", "memtable_prefix_bloom_size_ratio",
-    "memtable_whole_key_filtering", "memtable_huge_page_size", "max_successive_merges", "inplace_update_num_locks",
-    "disable_auto_compactions", "soft_pending_compaction_bytes_limit", "hard_pending_compaction_bytes_limit",
-    "level0_file_num_compaction_trigger", "level0_slowdown_writes_trigger", "level0_stop_writes_trigger",
-    "max_compaction_bytes", "target_file_size_base", "target_file_size_multiplier", "max_bytes_for_level_base",
-    "max_bytes_for_level_multiplier", "ttl", "periodic_compaction_seconds", "max_sequential_skip_in_iterations",
-    "report_bg_io_stats", "paranoid_file_checks", "experimental_mempurge_threshold",
-    "min_tombstones_for_range_conversion", "read_triggered_compaction_threshold", "enable_blob_files",
-    "min_blob_size", "blob_file_size", "enable_blob_garbage_collection", "blob_garbage_collection_age_cutoff",
-    "blob_garbage_collection_force_threshold", "blob_compaction_readahead_size", "blob_file_starting_level",
+private val columnFamilyOptionTypes = mapOf(
+    "write_buffer_size" to LONG,
+    "max_write_buffer_number" to INT,
+    "arena_block_size" to LONG,
+    "memtable_prefix_bloom_size_ratio" to DOUBLE,
+    "memtable_whole_key_filtering" to BOOLEAN,
+    "memtable_huge_page_size" to LONG,
+    "max_successive_merges" to LONG,
+    "inplace_update_num_locks" to LONG,
+    "disable_auto_compactions" to BOOLEAN,
+    "soft_pending_compaction_bytes_limit" to LONG,
+    "hard_pending_compaction_bytes_limit" to LONG,
+    "level0_file_num_compaction_trigger" to INT,
+    "level0_slowdown_writes_trigger" to INT,
+    "level0_stop_writes_trigger" to INT,
+    "max_compaction_bytes" to LONG,
+    "target_file_size_base" to LONG,
+    "target_file_size_multiplier" to INT,
+    "max_bytes_for_level_base" to LONG,
+    "max_bytes_for_level_multiplier" to DOUBLE,
+    "max_bytes_for_level_multiplier_additional" to INT_ARRAY,
+    "ttl" to LONG,
+    "periodic_compaction_seconds" to LONG,
+    "max_sequential_skip_in_iterations" to LONG,
+    "report_bg_io_stats" to BOOLEAN,
+    "paranoid_file_checks" to BOOLEAN,
+    "experimental_mempurge_threshold" to DOUBLE,
+    "min_tombstones_for_range_conversion" to INT,
+    "read_triggered_compaction_threshold" to DOUBLE,
+    "enable_blob_files" to BOOLEAN,
+    "min_blob_size" to LONG,
+    "blob_file_size" to LONG,
+    "enable_blob_garbage_collection" to BOOLEAN,
+    "blob_garbage_collection_age_cutoff" to DOUBLE,
+    "blob_garbage_collection_force_threshold" to DOUBLE,
+    "blob_compaction_readahead_size" to LONG,
+    "blob_file_starting_level" to INT,
 )
+
+internal val effectiveDBOptionKeys = dbOptionTypes.keys
+internal val effectiveColumnFamilyOptionKeys = columnFamilyOptionTypes.keys
 
 /** Skip nested/escaped values while selecting only known flat options from native serialization. */
 internal fun effectiveOptionSnapshot(source: String, keys: Set<String>): Map<String, String> {

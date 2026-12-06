@@ -8,12 +8,14 @@ import cnames.structs.rocksdb_eventlistener_t
 import cnames.structs.rocksdb_externalfileingestioninfo_t
 import cnames.structs.rocksdb_flushjobinfo_t
 import cnames.structs.rocksdb_memtableinfo_t
+import cnames.structs.rocksdb_status_ptr_t
 import cnames.structs.rocksdb_subcompactionjobinfo_t
 import cnames.structs.rocksdb_t
 import cnames.structs.rocksdb_writestallinfo_t
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
@@ -28,6 +30,8 @@ import maryk.toCheckedLong
 import platform.posix.size_t
 import platform.posix.size_tVar
 import rocksdb.rocksdb_eventlistener_create
+import rocksdb.rocksdb_free
+import rocksdb.rocksdb_status_ptr_get_error
 
 actual abstract class EventListener : RocksCallbackObject() {
     internal fun createNativeCopy(): CPointer<rocksdb_eventlistener_t> {
@@ -204,14 +208,24 @@ private fun eventListenerOnExternalFileIngested(
 private fun eventListenerOnBackgroundError(
     state: COpaquePointer?,
     reasonValue: UInt,
-    errorMessage: CPointer<ByteVar>?,
+    nativeStatus: CPointer<rocksdb_status_ptr_t>?,
 ) {
     try {
         val listener = state?.asStableRef<EventListener>()?.get() ?: return
         val reason = backgroundErrorReasonFromValue(reasonValue)
-        val status = decodeBackgroundErrorStatus(errorMessage)
+        val status = nativeStatus?.let(::copyBackgroundErrorStatus)
         listener.onBackgroundErrorEvent(reason, status)
     } catch (_: Throwable) {
+    }
+}
+
+private fun copyBackgroundErrorStatus(nativeStatus: CPointer<rocksdb_status_ptr_t>): Status? = memScoped {
+    val error = alloc<CPointerVar<ByteVar>>().apply { value = null }
+    rocksdb_status_ptr_get_error(nativeStatus, error.ptr)
+    try {
+        decodeBackgroundErrorStatus(error.value)
+    } finally {
+        rocksdb_free(error.value)
     }
 }
 
@@ -255,7 +269,7 @@ private fun eventListenerShouldNotifyFileIO(state: COpaquePointer?): UByte = try
 private fun eventListenerOnRecoveryBegin(
     state: COpaquePointer?, reason: UInt, status: CPointer<ByteVar>?, length: size_t,
 ): UByte = try {
-    // Java 11.8.1 has only the first four reasons. Do not relabel newer engine reasons.
+    // RocksJava exposes the first four reasons.
     if (reason > 3u) {
         1u
     } else {

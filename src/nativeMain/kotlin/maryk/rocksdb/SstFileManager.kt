@@ -16,6 +16,7 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.convert
 import maryk.asUInt64
 import maryk.toCheckedLong
+import maryk.wrapWithErrorThrower
 import rocksdb.rocksdb_sst_file_manager_create
 import rocksdb.rocksdb_sst_file_manager_destroy
 import rocksdb.rocksdb_sst_file_manager_get_delete_rate_bytes_per_second
@@ -126,4 +127,20 @@ private val trackedFileCallback = staticCFunction {
             snapshot.failure = error
         }
     }
+}
+
+actual fun createSstFileManager(
+    env: Env,
+    deleteRateBytesPerSecond: Long,
+    maxTrashDbRatio: Double,
+    maxDeleteChunkBytes: Long,
+): SstFileManager {
+    validateSstFileManagerOptions(deleteRateBytesPerSecond, maxTrashDbRatio, maxDeleteChunkBytes)
+    env.checkOwningHandle()
+    val handle = Unit.wrapWithErrorThrower { error ->
+        checkNotNull(rocksdb.rocksdb_sst_file_manager_create_with_options(
+            env.native, null, deleteRateBytesPerSecond, maxTrashDbRatio, maxDeleteChunkBytes.asUInt64(), error,
+        )) { "RocksDB returned no SST file manager." }
+    }
+    return SstFileManager(handle, env)
 }

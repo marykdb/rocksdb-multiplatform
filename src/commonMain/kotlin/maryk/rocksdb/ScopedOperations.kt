@@ -17,6 +17,37 @@ fun <T> RocksDB.withSnapshot(block: (ReadOptions) -> T): T {
 }
 
 /**
+ * Keeps RocksDB from deleting obsolete files while [block] runs. Releases this
+ * scope's hold on exit, including when [block] throws. Holds can be nested.
+ * Keep the database open for the entire call.
+ */
+fun <T> RocksDB.withFileDeletionsDisabled(block: () -> T): T {
+    disableFileDeletions()
+    return withOperationCleanup({ enableFileDeletions() }, block)
+}
+
+/**
+ * Keeps batch changes made by [block] on success and rolls them back on failure.
+ * Nested calls use independent save points. Leave this scope's save point on the
+ * stack until the block returns, and keep the batch open.
+ */
+fun <T> WriteBatchInterface.withSavePoint(block: () -> T): T {
+    setSavePoint()
+    val result = try {
+        block()
+    } catch (failure: Throwable) {
+        try {
+            rollbackToSavePoint()
+        } catch (rollbackFailure: Throwable) {
+            if (rollbackFailure !== failure) failure.addSuppressed(rollbackFailure)
+        }
+        throw failure
+    }
+    popSavePoint()
+    return result
+}
+
+/**
  * Runs [block] once in a pessimistic transaction using temporary write options.
  * Commits on success; on callback or commit failure, attempts rollback and
  * preserves the original exception. Always closes the transaction. The callback
@@ -72,7 +103,7 @@ private fun <T> runScopedTransaction(transaction: Transaction, block: (Transacti
         }
     }
 
-private fun <T> withOperationCleanup(cleanup: () -> Unit, block: () -> T): T {
+internal fun <T> withOperationCleanup(cleanup: () -> Unit, block: () -> T): T {
     var failure: Throwable? = null
     try {
         return block()

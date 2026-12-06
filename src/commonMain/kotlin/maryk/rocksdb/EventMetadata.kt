@@ -1,7 +1,7 @@
 package maryk.rocksdb
 
 /** Why RocksDB created an SST file. */
-enum class TableFileCreationReason { FLUSH, COMPACTION, RECOVERY, MISC }
+enum class TableFileCreationReason { FLUSH, COMPACTION, RECOVERY, MISC, SST_FILE_WRITER }
 
 /** Copied event metadata that remains valid after its callback returns. */
 open class TableFileCreationBriefInfo internal constructor(

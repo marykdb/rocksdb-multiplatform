@@ -9,7 +9,7 @@ actual class ThreadSafeCounter actual constructor() {
     private val counter = AtomicInt(0)
 
     actual fun increment() {
-        counter.incrementAndFetch()
+        val _ = counter.incrementAndFetch()
     }
 
     actual fun value(): Int = counter.load()

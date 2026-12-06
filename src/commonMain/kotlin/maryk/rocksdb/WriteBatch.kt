@@ -75,3 +75,6 @@ expect class WriteBatch() : AbstractWriteBatch {
     fun markWalTerminationPoint()
 }
 
+/** Creates an empty write batch with a nonnegative initial byte reservation. */
+expect fun createWriteBatch(reservedBytes: Int): WriteBatch
+

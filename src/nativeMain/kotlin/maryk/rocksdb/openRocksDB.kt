@@ -1,3 +1,4 @@
+@file:MustUseReturnValues
 @file:OptIn(kotlinx.cinterop.UnsafeNumber::class)
 
 package maryk.rocksdb
@@ -62,9 +63,9 @@ actual fun openRocksDB(
     Unit.wrapWithNullErrorThrower { error ->
         require(columnFamilyDescriptors.isNotEmpty()) { "columnFamilyDescriptors must not be empty" }
         options.checkOwningHandle()
-        columnFamilyDescriptors.forEach { it.getOptions().checkOwningHandle() }
+        columnFamilyDescriptors.forEach { it.getOptions().checkOpenForDescriptor() }
         memScoped {
-            val retainedReferences = options.retainedNativeReferences() +
+            val retainedReferences = options.retainedNativeReferences(columnFamilyDescriptors) +
                 columnFamilyDescriptors.flatMap { it.getOptions().retainedNativeReferences() }
             val optionsArray = allocArray<CPointerVar<rocksdb_options_t>>(columnFamilyDescriptors.size)
             val namesArray = allocArray<CPointerVar<ByteVar>>(columnFamilyDescriptors.size)
@@ -128,9 +129,9 @@ actual fun openAsSecondaryRocksDB(
     Unit.wrapWithNullErrorThrower { error ->
         require(columnFamilyDescriptors.isNotEmpty()) { "columnFamilyDescriptors must not be empty" }
         options.checkOwningHandle()
-        columnFamilyDescriptors.forEach { it.getOptions().checkOwningHandle() }
+        columnFamilyDescriptors.forEach { it.getOptions().checkOpenForDescriptor() }
         memScoped {
-            val retainedReferences = options.retainedNativeReferences() +
+            val retainedReferences = options.retainedNativeReferences(columnFamilyDescriptors) +
                 columnFamilyDescriptors.flatMap { it.getOptions().retainedNativeReferences() }
             val optionsArray = allocArray<CPointerVar<rocksdb_options_t>>(columnFamilyDescriptors.size)
             val namesArray = allocArray<CPointerVar<ByteVar>>(columnFamilyDescriptors.size)
@@ -204,9 +205,9 @@ actual fun openReadOnlyRocksDB(
     Unit.wrapWithNullErrorThrower { error ->
         require(columnFamilyDescriptors.isNotEmpty()) { "columnFamilyDescriptors must not be empty" }
         options.checkOwningHandle()
-        columnFamilyDescriptors.forEach { it.getOptions().checkOwningHandle() }
+        columnFamilyDescriptors.forEach { it.getOptions().checkOpenForDescriptor() }
         memScoped {
-            val retainedReferences = options.retainedNativeReferences() +
+            val retainedReferences = options.retainedNativeReferences(columnFamilyDescriptors) +
                 columnFamilyDescriptors.flatMap { it.getOptions().retainedNativeReferences() }
             val optionsArray = allocArray<CPointerVar<rocksdb_options_t>>(columnFamilyDescriptors.size)
             val namesArray = allocArray<CPointerVar<ByteVar>>(columnFamilyDescriptors.size)

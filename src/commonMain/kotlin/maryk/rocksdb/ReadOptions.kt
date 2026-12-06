@@ -1,6 +1,28 @@
 package maryk.rocksdb
 
 expect class ReadOptions() : RocksObject {
+    constructor(verifyChecksums: Boolean, fillCache: Boolean)
+
+    /**
+     * Sets the upper user-defined timestamp for reads and iterators. Pass null to clear it.
+     * Keep the slice open and unmodified until the read options and any iterators created
+     * from them have been closed or no longer use it.
+     */
+    fun setTimestamp(timestamp: AbstractSlice<*>?): ReadOptions
+
+    /** Returns the current read timestamp. Read it while these options and the source slice are open. */
+    fun timestamp(): Slice?
+
+    /**
+     * Sets the lower user-defined timestamp for historical iteration. Pass null to clear it.
+     * Keep the slice open and unmodified until the read options and their iterators
+     * have been closed or no longer use it.
+     */
+    fun setIterStartTs(iterStartTs: AbstractSlice<*>?): ReadOptions
+
+    /** Returns the lower iterator timestamp. Read it while these options and the source slice are open. */
+    fun iterStartTs(): Slice?
+
     /**
      * If true, all data read from underlying storage will be
      * verified against corresponding checksums.

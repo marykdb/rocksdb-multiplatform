@@ -12,11 +12,30 @@ import platform.posix.size_t
 import platform.posix.size_tVar
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class CompactionFilterNativeTest {
     init {
         loadRocksDBLibrary()
+    }
+
+    @Test
+    fun manualCompactionReportsAnEngineFailure() {
+        val path = createTestDBFolder("CompactionFilterNativeTest_paused")
+        Options().setCreateIfMissing(true).use { options ->
+            openRocksDB(options, path).use { db ->
+                rocksdb.rocksdb_disable_manual_compaction(db.native)
+                try {
+                    val error = assertFailsWith<RocksDBException> { db.compactRange() }
+                    assertEquals(StatusCode.Incomplete, error.getStatus()?.getCode())
+                } finally {
+                    rocksdb.rocksdb_enable_manual_compaction(db.native)
+                }
+                db.compactRange()
+            }
+        }
     }
 
     @Test

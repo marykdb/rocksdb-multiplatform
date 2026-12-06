@@ -175,15 +175,37 @@ actual fun Options.addEventListener(listener: EventListener): Options {
 }
 
 actual class DBOptions internal constructor(
-    native: CPointer<rocksdb_options_t>
+    native: CPointer<rocksdb_options_t>,
+    private var env: Env? = null,
 ) : RocksObject(), DBOptionsInterface<DBOptions> {
     internal var native: CPointer<rocksdb_options_t> = native
         private set
     private var statistics: Statistics? = null
     private var writeBufferManager: WriteBufferManager? = null
-    private var env: Env? = null
+    private var sstFileManager: SstFileManager? = null
+    internal var configuredWalRecoveryFilter: WalRecoveryFilter? = null
 
     actual constructor() : this(requireNotNull(rocksdb_options_create()) { "Unable to allocate RocksDB DB options" })
+
+    internal fun copyNativeOptions(): DBOptions {
+        checkOwningHandle()
+        configuredWalRecoveryFilter?.openHandle()
+        val copy = DBOptions(copyOptionsHandle(native))
+        try {
+            copy.env = env
+            copy.writeBufferManager = writeBufferManager
+            copy.sstFileManager = sstFileManager
+            copy.configuredWalRecoveryFilter = configuredWalRecoveryFilter
+            statistics?.let {
+                it.retainClonedAttachment(native, copy.native)
+                copy.statistics = it
+            }
+            return copy
+        } catch (failure: Throwable) {
+            copy.close()
+            throw failure
+        }
+    }
 
     internal fun <T : Any> replaceNativeOptions(replace: () -> T): T {
         checkOwningHandle()
@@ -192,7 +214,9 @@ actual class DBOptions internal constructor(
         // Their old Kotlin references must not describe the replacement options.
         statistics = null
         writeBufferManager = null
+        sstFileManager = null
         env = null
+        configuredWalRecoveryFilter = null
         return result
     }
 
@@ -211,13 +235,23 @@ actual class DBOptions internal constructor(
         return this
     }
 
+    actual fun setSstFileManager(sstFileManager: SstFileManager): DBOptions {
+        checkOwningHandle()
+        sstFileManager.checkOwningHandle()
+        rocksdb.rocksdb_options_set_sst_file_manager(native, sstFileManager.native)
+        this.sstFileManager = sstFileManager
+        return this
+    }
+
     override fun close() {
         if (tryClose()) {
             statistics?.disconnectFromNative(native)
             rocksdb_options_destroy(native)
             statistics = null
             writeBufferManager = null
+            sstFileManager = null
             env = null
+            configuredWalRecoveryFilter = null
             super.close()
         }
     }
@@ -317,8 +351,13 @@ actual class DBOptions internal constructor(
         return this
     }
 
-    internal fun retainedNativeReferences(): List<Any> =
-        listOfNotNull(env, statistics, writeBufferManager)
+    internal fun retainedNativeReferences(columnFamilies: List<ColumnFamilyDescriptor> = emptyList()): List<Any> {
+        configuredWalRecoveryFilter?.let {
+            it.openHandle()
+            checkWalRecoveryFamilyNames(columnFamilies)
+        }
+        return listOfNotNull(env, statistics, writeBufferManager, sstFileManager, configuredWalRecoveryFilter)
+    }
 
     actual fun setUseFsync(useFsync: Boolean): DBOptions {
         checkOwningHandle()
@@ -998,6 +1037,17 @@ actual class DBOptions internal constructor(
         checkOwningHandle()
         rocksdb_options_set_write_dbid_to_manifest(native, value.toUByte())
         return this
+    }
+
+    actual override fun setTrackOptionsFileNumberInManifest(track: Boolean): DBOptions {
+        checkOwningHandle()
+        rocksdb.rocksdb_options_set_track_options_file_number_in_manifest(native, track.toUByte())
+        return this
+    }
+
+    actual override fun trackOptionsFileNumberInManifest(): Boolean {
+        checkOwningHandle()
+        return rocksdb.rocksdb_options_get_track_options_file_number_in_manifest(native).toBoolean()
     }
 
     actual fun writeDbidToManifest(): Boolean {

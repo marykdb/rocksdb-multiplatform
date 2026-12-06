@@ -14,15 +14,37 @@ expect class Options() : RocksObject, DBOptionsInterface<Options> {
      */
     fun setTableFormatConfig(tableFormatConfig: TableFormatConfig): Options
 
+    /** Returns the explicitly configured table format, or null if none was set. */
+    fun tableFormatConfig(): TableFormatConfig?
+
     /** Attach a merge operator before opening the database. Native takes ownership of this instance. */
     fun setMergeOperator(mergeOperator: MergeOperator): Options
     fun setMergeOperatorName(name: String): Options
+
+    /** Attach a shared filter. Keep it open until these options and the databases using it are closed. */
+    fun setCompactionFilter(compactionFilter: AbstractCompactionFilter<out AbstractSlice<*>>): Options
+
+    /** Returns the attached filter, or null if none was set. */
+    fun compactionFilter(): AbstractCompactionFilter<out AbstractSlice<*>>?
 
     /** Compression by level; an empty list restores the global compression setting. */
     fun setCompressionPerLevel(compressionLevels: List<CompressionType>): Options
 
     /** Attach a shared row cache. Close databases and options before closing the cache. */
     fun setRowCache(rowCache: Cache): Options
+
+    /** Returns the attached row cache, or null if none was set. */
+    fun rowCache(): Cache?
+
+    /** Returns the attached SST partitioner, or null if none was set. */
+    fun sstPartitionerFactory(): SstPartitionerFactory?
+
+    /** Returns the attached compaction limiter, or null if none was set. */
+    fun compactionThreadLimiter(): ConcurrentTaskLimiter?
+
+    /** Controls how RocksDB recovers the write-ahead log when opening the database. */
+    fun setWalRecoveryMode(mode: WALRecoveryMode): Options
+    fun walRecoveryMode(): WALRecoveryMode
 
     /** Attach an [SstFileManager] so RocksDB can coordinate file deletion with other instances. */
     fun setSstFileManager(sstFileManager: SstFileManager): Options
@@ -380,6 +402,9 @@ expect class Options() : RocksObject, DBOptionsInterface<Options> {
      * @return the reference to the current option.
      */
     fun useFixedLengthPrefixExtractor(n: Int): Options
+
+    /** Uses up to [n] bytes for the prefix; a shorter key is its own prefix. */
+    fun useCappedPrefixExtractor(n: Int): Options
 
     /**
      * The ratio between the total size of level-(L+1) files and the total
@@ -984,6 +1009,8 @@ expect class Options() : RocksObject, DBOptionsInterface<Options> {
     fun persistStatsToDisk(): Boolean
     fun setWriteDbidToManifest(value: Boolean): Options
     fun writeDbidToManifest(): Boolean
+    override fun setTrackOptionsFileNumberInManifest(track: Boolean): Options
+    override fun trackOptionsFileNumberInManifest(): Boolean
     fun setLogReadaheadSize(value: Long): Options
     fun logReadaheadSize(): Long
     fun setBestEffortsRecovery(value: Boolean): Options

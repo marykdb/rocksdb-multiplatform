@@ -48,7 +48,7 @@ actual class PerfContext internal constructor(
         val id = metric.id
         if (id != null) return rocksdb_perfcontext_metric(native, id).toCheckedLong(name)
 
-        // RocksDB reports these counters by name even when the C API has no numeric identifier.
+        // RocksDB reports these counters by name even when the numeric C getter omits them.
         val field = metric.name.lowercase()
         val entry = toString(excludeZeroCounters = true).splitToSequence(',').firstOrNull {
             it.substringBefore('=').trim() == field
@@ -110,6 +110,8 @@ actual class PerfContext internal constructor(
     actual fun getIterReadBytes(): Long = metric(PerfContextMetric.ITER_READ_BYTES)
 
     actual fun getBlobCacheHitCount(): Long = metric(PerfContextMetric.BLOB_CACHE_HIT_COUNT)
+
+    actual fun getBlobCacheReadByte(): Long = metric(PerfContextMetric.BLOB_CACHE_READ_BYTE)
 
     actual fun getBlobReadCount(): Long = metric(PerfContextMetric.BLOB_READ_COUNT)
 
@@ -303,6 +305,7 @@ actual class PerfContext internal constructor(
         MULTIGET_READ_BYTES(rocksdb.rocksdb_multiget_read_bytes.toInt()),
         ITER_READ_BYTES(rocksdb.rocksdb_iter_read_bytes.toInt()),
         BLOB_CACHE_HIT_COUNT(rocksdb.rocksdb_blob_cache_hit_count.toInt()),
+        BLOB_CACHE_READ_BYTE(null),
         BLOB_READ_COUNT(rocksdb.rocksdb_blob_read_count.toInt()),
         BLOB_READ_BYTE(rocksdb.rocksdb_blob_read_byte.toInt()),
         BLOB_READ_TIME(rocksdb.rocksdb_blob_read_time.toInt()),

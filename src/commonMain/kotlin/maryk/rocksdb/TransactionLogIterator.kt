@@ -3,7 +3,7 @@ package maryk.rocksdb
 /**
  * Streams batches from RocksDB's write-ahead log.
  */
-expect class TransactionLogIterator : RocksObject {
+expect open class WalIterator : RocksObject {
     /**
      * @return true when the iterator currently points at a valid batch.
      */
@@ -26,6 +26,9 @@ expect class TransactionLogIterator : RocksObject {
      */
     fun getBatch(): TransactionLogBatchResult
 }
+
+/** Compatibility name returned by [RocksDB.getUpdatesSince]. */
+expect class TransactionLogIterator : WalIterator
 
 /**
  * Result containing the sequence number and write batch for a WAL entry.

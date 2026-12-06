@@ -4,6 +4,13 @@ package maryk.rocksdb
  * Options controlling ingestion of external SST files.
  */
 expect class IngestExternalFileOptions() : RocksObject {
+    constructor(
+        moveFiles: Boolean,
+        snapshotConsistency: Boolean,
+        allowGlobalSeqNo: Boolean,
+        allowBlockingFlush: Boolean,
+    )
+
     fun setMoveFiles(moveFiles: Boolean): IngestExternalFileOptions
     fun moveFiles(): Boolean
 
@@ -18,4 +25,8 @@ expect class IngestExternalFileOptions() : RocksObject {
 
     fun setIngestBehind(ingestBehind: Boolean): IngestExternalFileOptions
     fun ingestBehind(): Boolean
+
+    /** Reject SSTs older than the target column family's configured compaction age. */
+    fun setRejectTooOldFile(rejectTooOldFile: Boolean): IngestExternalFileOptions
+    fun rejectTooOldFile(): Boolean
 }

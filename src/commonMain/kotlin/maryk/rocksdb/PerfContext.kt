@@ -31,6 +31,8 @@ expect class PerfContext : RocksObject {
     fun getMultigetReadBytes(): Long
     fun getIterReadBytes(): Long
     fun getBlobCacheHitCount(): Long
+    /** Number of bytes read from the blob cache on the current thread. */
+    fun getBlobCacheReadByte(): Long
     fun getBlobReadCount(): Long
     fun getBlobReadByte(): Long
     fun getBlobReadTime(): Long

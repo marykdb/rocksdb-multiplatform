@@ -180,11 +180,7 @@ actual abstract class AbstractComparator
     }
 
     internal fun destroyFromNative() {
-        pinnedName.value?.let {
-            if (pinnedName.compareAndSet(it, null)) {
-                nativeHeap.free(it.rawValue)
-            }
-        }
+        pinnedName.getAndSet(null)?.let { nativeHeap.free(it.rawValue) }
     }
 
     actual abstract fun name(): String

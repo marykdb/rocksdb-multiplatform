@@ -34,6 +34,23 @@ expect fun RocksDB.compactFiles(
     inputFileNames: List<String>, outputLevel: Int, outputPathId: Int = -1,
 ): List<String>
 
+/** Output paths and a detached metadata snapshot from a synchronous compaction. */
+class CompactFilesResult internal constructor(
+    val outputFiles: List<String>,
+    val jobInfo: CompactionJobInfo,
+)
+
+/** Compacts named SST files synchronously and captures the job metadata. */
+expect fun RocksDB.compactFilesWithInfo(
+    options: CompactionOptions, inputFileNames: List<String>, outputLevel: Int, outputPathId: Int = -1,
+): CompactFilesResult
+
+/** Compacts named SST files for the supplied column family, or the default family when null. */
+expect fun RocksDB.compactFilesWithInfo(
+    options: CompactionOptions, columnFamilyHandle: ColumnFamilyHandle?,
+    inputFileNames: List<String>, outputLevel: Int, outputPathId: Int = -1,
+): CompactFilesResult
+
 /** Estimates memtable records and bytes. Keep the range's slices alive for this call. */
 expect fun RocksDB.approximateMemTableStats(range: Range, columnFamilyHandle: ColumnFamilyHandle? = null): MemTableStats
 

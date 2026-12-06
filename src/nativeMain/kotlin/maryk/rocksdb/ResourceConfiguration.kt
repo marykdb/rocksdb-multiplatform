@@ -20,6 +20,7 @@ actual fun Options.setSstPartitionerFactory(factory: SstPartitionerFactory): Opt
     checkOwningHandle()
     factory.checkOwningHandle()
     rocksdb.rocksdb_options_set_sst_partitioner_factory(native, factory.native)
+    configuredSstPartitionerFactory = factory
     return this
 }
 
@@ -27,6 +28,7 @@ actual fun ColumnFamilyOptions.setSstPartitionerFactory(factory: SstPartitionerF
     checkOwningHandle()
     factory.checkOwningHandle()
     rocksdb.rocksdb_options_set_sst_partitioner_factory(native, factory.native)
+    configuredSstPartitionerFactory = factory
     return this
 }
 
@@ -34,6 +36,7 @@ actual fun Options.setCompactionThreadLimiter(limiter: ConcurrentTaskLimiter): O
     checkOwningHandle()
     limiter.checkOwningHandle()
     rocksdb.rocksdb_options_set_compaction_thread_limiter(native, limiter.native)
+    configuredCompactionThreadLimiter = limiter
     return this
 }
 
@@ -41,5 +44,6 @@ actual fun ColumnFamilyOptions.setCompactionThreadLimiter(limiter: ConcurrentTas
     checkOwningHandle()
     limiter.checkOwningHandle()
     rocksdb.rocksdb_options_set_compaction_thread_limiter(native, limiter.native)
+    configuredCompactionThreadLimiter = limiter
     return this
 }

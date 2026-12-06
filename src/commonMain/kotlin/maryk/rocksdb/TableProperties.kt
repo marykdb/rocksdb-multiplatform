@@ -23,6 +23,8 @@ expect class TableProperties {
     fun formatVersion(): Long
     fun columnFamilyId(): Long
     fun columnFamilyName(): String?
+    /** A copy of the stored name, preserving binary names. */
+    fun columnFamilyNameBytes(): ByteArray?
     fun creationTime(): Long
     fun oldestKeyTime(): Long
     fun slowCompressionEstimatedDataSize(): Long

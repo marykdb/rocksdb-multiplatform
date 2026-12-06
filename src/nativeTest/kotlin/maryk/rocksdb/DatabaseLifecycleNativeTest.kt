@@ -162,7 +162,12 @@ class DatabaseLifecycleNativeTest {
                     createTestDBFolder("DatabaseLifecycleNativeTest_register_column_family_$iteration"),
                 )
                 raceCreation(
-                    { db.createColumnFamily(ColumnFamilyDescriptor("cf".encodeToByteArray())) },
+                    {
+                        ColumnFamilyOptions().use { familyOptions ->
+                            val descriptor = ColumnFamilyDescriptor("cf".encodeToByteArray(), familyOptions)
+                            db.createColumnFamily(descriptor)
+                        }
+                    },
                     db::close,
                 )
             }

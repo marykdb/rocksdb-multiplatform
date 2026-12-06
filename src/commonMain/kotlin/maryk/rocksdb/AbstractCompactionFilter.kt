@@ -3,6 +3,8 @@ package maryk.rocksdb
 /**
  * A CompactionFilter allows an application to modify/delete a key-value at
  * the time of compaction.
+ * Keep a filter attached directly to options open for as long as a database
+ * using it remains open.
  */
 expect abstract class AbstractCompactionFilter<T : AbstractSlice<*>>: RocksObject
 

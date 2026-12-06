@@ -43,6 +43,43 @@ class ReadOptionsTest {
     }
 
     @Test
+    fun userTimestampsRoundTripAndClear() {
+        val upper = byteArrayOf(0, 7, 0)
+        val lower = byteArrayOf(0, 2, 0)
+        Slice(upper).use { upperSlice ->
+            Slice(lower).use { lowerSlice ->
+                ReadOptions().use { opt ->
+                    assertNull(opt.timestamp())
+                    assertNull(opt.iterStartTs())
+                    opt.setTimestamp(upperSlice).setIterStartTs(lowerSlice)
+                    assertNotNull(opt.timestamp()).use { assertContentEquals(upper, it.data()) }
+                    assertNotNull(opt.iterStartTs()).use { assertContentEquals(lower, it.data()) }
+                    opt.setTimestamp(null).setIterStartTs(null)
+                    assertNull(opt.timestamp())
+                    assertNull(opt.iterStartTs())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun timestampReachesTheEngineAndCanBeCleared() {
+        val key = byteArrayOf(0, 1)
+        Options().setCreateIfMissing(true).use { options ->
+            openRocksDB(options, createTestDBFolder("read-timestamp-on-plain-column")).use { db ->
+                db.put(key, key)
+                Slice(byteArrayOf(0, 3)).use { timestamp ->
+                    ReadOptions().setTimestamp(timestamp).use { readOptions ->
+                        assertFailsWith<RocksDBException> { db.get(readOptions, key) }
+                        readOptions.setTimestamp(null)
+                        assertContentEquals(key, db.get(readOptions, key))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun snapshotRoundTrip() {
         val dbPath = createTestDBFolder("ReadOptionsTest_snapshot")
         Options().setCreateIfMissing(true).use { options ->

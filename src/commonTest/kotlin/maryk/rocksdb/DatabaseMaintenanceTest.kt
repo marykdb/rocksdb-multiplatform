@@ -27,7 +27,7 @@ class DatabaseMaintenanceTest {
                         db.flushWal(true)
                         wal = db.getSortedWalFiles()
                         assertTrue(wal.isNotEmpty())
-                        assertTrue(wal.zipWithNext().all { (a, b) -> a.logNumber() <= b.logNumber() })
+                        assertTrue(wal.isSortedBy { it.logNumber() })
                         assertTrue(wal.all { it.sizeFileBytes() > 0 })
                         FlushOptions().setWaitForFlush(true).use { db.flush(it) }
                         properties = db.tableProperties()
@@ -69,6 +69,29 @@ class DatabaseMaintenanceTest {
     }
 
     @Test
+    fun maintenanceRejectsForeignColumnFamiliesAndClosedCompactionOptions() {
+        openRocksDB(createTestDBFolder("maintenance-handle-owner")).use { db ->
+            openRocksDB(createTestDBFolder("maintenance-handle-foreign")).use { foreign ->
+                foreign.getDefaultColumnFamily().use { family ->
+                    assertFailsWith<IllegalArgumentException> {
+                        db.approximateSizes(family, emptyList(), SizeApproximationFlag.INCLUDE_FILES)
+                    }
+                    assertFailsWith<IllegalArgumentException> { db.tableProperties(family) }
+                    CompactionOptions().use { options ->
+                        assertFailsWith<IllegalArgumentException> {
+                            db.compactFilesWithInfo(options, family, listOf("000001.sst"), 1)
+                        }
+                    }
+                }
+            }
+            val closedOptions = CompactionOptions().apply { close() }
+            assertFailsWith<IllegalStateException> {
+                db.compactFilesWithInfo(closedOptions, listOf("000001.sst"), 1)
+            }
+        }
+    }
+
+    @Test
     fun compactExplicitFilesAndPropagateErrors() {
         Options().setCreateIfMissing(true).setDisableAutoCompactions(true).use { options ->
             openRocksDB(options, createTestDBFolder("maintenance-compaction")).use { db ->
@@ -88,6 +111,44 @@ class DatabaseMaintenanceTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun explicitCompactionReturnsMetadataForTheSelectedFamily() {
+        val name = byteArrayOf(0xf1.toByte(), 0, 0xfe.toByte())
+        val result = Options().setCreateIfMissing(true).use { options ->
+            openRocksDB(options, createTestDBFolder("maintenance-compaction-info")).use { db ->
+                ColumnFamilyOptions().setDisableAutoCompactions(true).use { familyOptions ->
+                    db.createColumnFamily(ColumnFamilyDescriptor(name, familyOptions)).use { family ->
+                        FlushOptions().setWaitForFlush(true).use { flush ->
+                            repeat(2) { batch ->
+                                repeat(16) { index -> db.put(family, byteArrayOf(index.toByte()), byteArrayOf(batch.toByte())) }
+                                db.flush(flush, family)
+                            }
+                        }
+                        val files = db.getLiveFilesMetaData().map { it.fileName() }
+                        assertEquals(2, files.size)
+                        CompactionOptions().use { config ->
+                            assertFailsWith<RocksDBException> {
+                                db.compactFilesWithInfo(config, family, listOf("99999999.sst"), 1)
+                            }
+                            db.compactFilesWithInfo(config, family, files, 1)
+                        }
+                    }
+                }
+            }
+        }
+
+        assertTrue(result.outputFiles.isNotEmpty())
+        assertContentEquals(name, result.jobInfo.columnFamilyName())
+        assertEquals(2L, result.jobInfo.compactionStats().numInputFiles())
+        val properties = result.jobInfo.tableProperties()
+        assertTrue(result.outputFiles.all { it in properties })
+        val outputProperties = properties.getValue(result.outputFiles.single())
+        assertEquals(16L, outputProperties.numEntries())
+        assertContentEquals(name, outputProperties.columnFamilyNameBytes())
+        outputProperties.columnFamilyNameBytes()!!.fill(0)
+        assertContentEquals(name, outputProperties.columnFamilyNameBytes())
     }
 
     @Test

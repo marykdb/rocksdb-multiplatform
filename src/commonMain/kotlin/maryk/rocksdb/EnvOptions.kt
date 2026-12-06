@@ -37,4 +37,7 @@ expect class EnvOptions() : RocksObject {
 
     /** The rate limiter must stay open while this environment and its tools use it. */
     fun setRateLimiter(rateLimiter: RateLimiter): EnvOptions
+
+    /** Returns the attached rate limiter, or null if no limiter was set. */
+    fun rateLimiter(): RateLimiter?
 }

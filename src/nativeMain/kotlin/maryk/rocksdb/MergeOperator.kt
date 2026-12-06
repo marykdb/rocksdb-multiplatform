@@ -80,7 +80,9 @@ actual abstract class MergeOperator internal constructor(deferAllocation: Boolea
         }
 
     init {
-        if (!deferAllocation) nativeRef.value
+        if (!deferAllocation) {
+            val _ = nativeRef.value
+        }
     }
 
     override fun close() {
@@ -98,11 +100,7 @@ actual abstract class MergeOperator internal constructor(deferAllocation: Boolea
     }
 
     internal fun destroyFromNative() {
-        pinnedName.value?.let {
-            if (pinnedName.compareAndSet(it, null)) {
-                nativeHeap.free(it.rawValue)
-            }
-        }
+        pinnedName.getAndSet(null)?.let { nativeHeap.free(it.rawValue) }
         tryCloseTransferred()
     }
 
@@ -177,6 +175,18 @@ internal fun MergeOperator.installOn(options: CPointer<rocksdb_options_t>) {
     } else {
         rocksdb.rocksdb_options_set_merge_operator(options, transferOwnershipToNative())
     }
+}
+
+actual fun Options.setUInt64AddMergeOperator(): Options {
+    checkOwningHandle()
+    rocksdb.rocksdb_options_set_uint64add_merge_operator(native)
+    return this
+}
+
+actual fun ColumnFamilyOptions.setUInt64AddMergeOperator(): ColumnFamilyOptions {
+    checkOwningHandle()
+    rocksdb.rocksdb_options_set_uint64add_merge_operator(native)
+    return this
 }
 
 // --- C Callback Implementations ---

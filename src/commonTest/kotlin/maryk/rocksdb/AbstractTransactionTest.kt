@@ -24,6 +24,47 @@ abstract class AbstractTransactionTest {
     protected abstract fun startDb(): DBContainer
 
     @Test
+    fun namedFamilyReadsAndCompositeUntrackedDeletes() {
+        val key = byteArrayOf(1, 0)
+        val keyParts = arrayOf(byteArrayOf(1), byteArrayOf(), byteArrayOf(0))
+        val defaultValue = byteArrayOf(7)
+        val emptyValue = byteArrayOf()
+        val missing = byteArrayOf(2)
+        startDb().use { db ->
+            val family = db.getTestColumnFamily()
+            ReadOptions().use { read ->
+                db.beginTransaction().use { transaction ->
+                    transaction.put(key, defaultValue)
+                    transaction.put(family, key, emptyValue)
+                    assertContentEquals(emptyValue, transaction.get(family, read, key))
+                    assertNull(transaction.get(family, read, missing))
+                    assertEquals(emptyList(), transaction.multiGetAsList(read, family, emptyList()))
+                    val results = transaction.multiGetAsList(read, family, listOf(missing, key, key))
+                    assertEquals(3, results.size)
+                    assertNull(results[0])
+                    assertContentEquals(emptyValue, results[1])
+                    assertContentEquals(emptyValue, results[2])
+                    transaction.commit()
+                }
+
+                db.beginTransaction().use { transaction ->
+                    transaction.deleteUntracked(family, keyParts)
+                    assertNull(transaction.get(family, read, key))
+                    assertContentEquals(defaultValue, transaction.get(read, key))
+                    transaction.deleteUntracked(keyParts)
+                    assertNull(transaction.get(read, key))
+                    transaction.commit()
+                }
+
+                db.beginTransaction().use { transaction ->
+                    assertNull(transaction.get(family, read, key))
+                    assertNull(transaction.get(read, key))
+                }
+            }
+        }
+    }
+
+    @Test
     fun transactionMultiGetRejectsFamiliesWithoutKeys() {
         startDb().use { db ->
             ReadOptions().use { readOptions ->
@@ -37,6 +78,42 @@ abstract class AbstractTransactionTest {
                     assertFailsWith<IllegalArgumentException> {
                         transaction.multiGetForUpdateAsList(readOptions, families, emptyList())
                     }
+                }
+            }
+        }
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun transactionMultiGetArraysPreserveOrderAndMissingValues() {
+        val key = byteArrayOf(1, 0)
+        val missing = byteArrayOf(2)
+        val keys = arrayOf(missing, key)
+        val value = byteArrayOf(0, 3)
+        startDb().use { db ->
+            ReadOptions().use { readOptions ->
+                db.beginTransaction().use { txn ->
+                    val cf = db.getTestColumnFamily()
+                    val families = listOf(cf, cf)
+                    txn.put(key, byteArrayOf())
+                    txn.put(cf, key, value)
+
+                    val defaultValues = listOf(txn.multiGet(readOptions, keys), txn.multiGetForUpdate(readOptions, keys))
+                    val cfValues = listOf(txn.multiGet(readOptions, families, keys), txn.multiGetForUpdate(readOptions, families, keys))
+                    defaultValues.forEach { values ->
+                        assertEquals(2, values.size)
+                        assertNull(values[0])
+                        assertContentEquals(byteArrayOf(), values[1])
+                    }
+                    cfValues.forEach { values ->
+                        assertEquals(2, values.size)
+                        assertNull(values[0])
+                        assertContentEquals(value, values[1])
+                    }
+                    assertTrue(txn.multiGet(readOptions, emptyArray()).isEmpty())
+                    assertTrue(txn.multiGetForUpdate(readOptions, emptyList(), emptyArray()).isEmpty())
+                    assertFailsWith<IllegalArgumentException> { txn.multiGet(readOptions, emptyList(), keys) }
+                    assertFailsWith<IllegalArgumentException> { txn.multiGetForUpdate(readOptions, emptyList(), keys) }
                 }
             }
         }

@@ -41,7 +41,7 @@ class WriteFlushIngestionControlsTest {
         val completed = AtomicInt(0)
         val listener = object : EventListener() {
             override fun onFlushCompletedEvent(db: RocksDB, flushJobInfo: FlushJobInfo) {
-                completed.fetchAndAdd(1)
+                val _ = completed.fetchAndAdd(1)
             }
         }
         listener.use {

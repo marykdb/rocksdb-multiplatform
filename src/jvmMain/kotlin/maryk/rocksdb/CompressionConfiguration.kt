@@ -63,6 +63,15 @@ actual fun ColumnFamilyOptions.copyConfiguredBottommostCompressionOptions(): Com
 private val compressionSettings = WeakHashMap<Any, ConfiguredCompressionSettings>()
 private val bottommostCompressionSettings = WeakHashMap<Any, ConfiguredCompressionSettings>()
 
+internal fun copyCompressionOptionConfiguration(source: Any, copy: Any) {
+    synchronized(compressionSettings) {
+        compressionSettings[source]?.let { compressionSettings[copy] = it }
+    }
+    synchronized(bottommostCompressionSettings) {
+        bottommostCompressionSettings[source]?.let { bottommostCompressionSettings[copy] = it }
+    }
+}
+
 private data class ConfiguredCompressionSettings(
     val windowBits: Int,
     val level: Int,

@@ -7,15 +7,17 @@ import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ULongVar
 import kotlinx.cinterop.UnsafeNumber
-import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
-import kotlinx.cinterop.allocArray
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.plus
 import kotlinx.cinterop.value
+import maryk.ByteBuffer
+import maryk.DirectByteBuffer
 import maryk.asSizeT
 import maryk.toCheckedLong
+import maryk.usePointer
+import maryk.usePointers
 import maryk.wrapWithErrorThrower
 import rocksdb.rocksdb_sstfilewriter_create
 import rocksdb.rocksdb_sstfilewriter_delete
@@ -70,61 +72,69 @@ actual class SstFileWriter actual constructor(
     }
 
     actual fun put(key: ByteArray, value: ByteArray) {
+        usePointers(key, value) { keyPointer, valuePointer ->
+            put(keyPointer, key.size, valuePointer, value.size)
+        }
+    }
+
+    actual fun put(key: ByteBuffer, value: ByteBuffer) {
+        require(key is DirectByteBuffer && value is DirectByteBuffer) { "SST writes require direct buffers" }
+        put(key.pointer().plus(key.position)!!, key.remaining(), value.pointer().plus(value.position)!!, value.remaining())
+        key.position = key.limit
+        value.position = value.limit
+    }
+
+    actual fun put(key: Slice, value: Slice) = put(key.checkedData(), value.checkedData())
+
+    actual fun put(key: DirectSlice, value: DirectSlice) {
+        val keyData = key.data()
+        val valueData = value.data()
+        put(keyData.pointer(), keyData.capacity, valueData.pointer(), valueData.capacity)
+    }
+
+    private fun put(key: CPointer<ByteVar>, keySize: Int, value: CPointer<ByteVar>, valueSize: Int) {
         checkOwningHandle()
         wrapWithErrorThrower { error ->
-            memScoped {
-                val emptyPointer = allocArray<ByteVar>(1)
-                key.usePointer(emptyPointer) { keyPointer ->
-                    value.usePointer(emptyPointer) { valuePointer ->
-                        rocksdb_sstfilewriter_put(
-                            native,
-                            keyPointer,
-                            key.size.asSizeT(),
-                            valuePointer,
-                            value.size.asSizeT(),
-                            error
-                        )
-                    }
-                }
-            }
+            rocksdb_sstfilewriter_put(native, key, keySize.asSizeT(), value, valueSize.asSizeT(), error)
         }
     }
 
     actual fun merge(key: ByteArray, value: ByteArray) {
+        usePointers(key, value) { keyPointer, valuePointer ->
+            merge(keyPointer, key.size, valuePointer, value.size)
+        }
+    }
+
+    actual fun merge(key: Slice, value: Slice) = merge(key.checkedData(), value.checkedData())
+
+    actual fun merge(key: DirectSlice, value: DirectSlice) {
+        val keyData = key.data()
+        val valueData = value.data()
+        merge(keyData.pointer(), keyData.capacity, valueData.pointer(), valueData.capacity)
+    }
+
+    private fun merge(key: CPointer<ByteVar>, keySize: Int, value: CPointer<ByteVar>, valueSize: Int) {
         checkOwningHandle()
         wrapWithErrorThrower { error ->
-            memScoped {
-                val emptyPointer = allocArray<ByteVar>(1)
-                key.usePointer(emptyPointer) { keyPointer ->
-                    value.usePointer(emptyPointer) { valuePointer ->
-                        rocksdb_sstfilewriter_merge(
-                            native,
-                            keyPointer,
-                            key.size.asSizeT(),
-                            valuePointer,
-                            value.size.asSizeT(),
-                            error
-                        )
-                    }
-                }
-            }
+            rocksdb_sstfilewriter_merge(native, key, keySize.asSizeT(), value, valueSize.asSizeT(), error)
         }
     }
 
     actual fun delete(key: ByteArray) {
+        key.usePointer { keyPointer -> delete(keyPointer, key.size) }
+    }
+
+    actual fun delete(key: Slice) = delete(key.checkedData())
+
+    actual fun delete(key: DirectSlice) {
+        val keyData = key.data()
+        delete(keyData.pointer(), keyData.capacity)
+    }
+
+    private fun delete(key: CPointer<ByteVar>, keySize: Int) {
         checkOwningHandle()
         wrapWithErrorThrower { error ->
-            memScoped {
-                val emptyPointer = allocArray<ByteVar>(1)
-                key.usePointer(emptyPointer) { keyPointer ->
-                    rocksdb_sstfilewriter_delete(
-                        native,
-                        keyPointer,
-                        key.size.asSizeT(),
-                        error
-                    )
-                }
-            }
+            rocksdb_sstfilewriter_delete(native, key, keySize.asSizeT(), error)
         }
     }
 
@@ -142,16 +152,5 @@ actual class SstFileWriter actual constructor(
             rocksdb_sstfilewriter_file_size(native, sizeVar.ptr)
             return sizeVar.value.toCheckedLong("SST file writer file size")
         }
-    }
-}
-
-private inline fun <R> ByteArray.usePointer(
-    emptyPointer: CPointer<ByteVar>,
-    block: (CPointer<ByteVar>) -> R,
-): R = if (isEmpty()) {
-    block(emptyPointer)
-} else {
-    usePinned { pinned ->
-        block(pinned.addressOf(0))
     }
 }

@@ -6,6 +6,9 @@ package maryk.rocksdb
  */
 expect fun Options.setWriteBufferManager(manager: WriteBufferManager): Options
 
+/** Returns the caller-owned common [WriteBufferManager] attached to these options, if any. */
+expect fun Options.configuredWriteBufferManager(): WriteBufferManager?
+
 /**
  * Attach a shared memtable budget to databases opened with these DB options.
  * The manager remains caller-owned; close using databases before closing it.

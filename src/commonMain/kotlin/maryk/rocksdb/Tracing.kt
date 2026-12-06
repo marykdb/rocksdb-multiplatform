@@ -14,8 +14,8 @@ expect class TraceSession : AutoCloseable {
  * release the file, preferably before closing the database. Do not call other
  * trace-start or trace-end APIs while this session is active.
  *
- * This supports the size limit in [TraceOptions]. Filter, sampling and replay
- * controls are not exposed by RocksDB's Java/JNI 11.8.1 API.
+ * This supports the size limit in [TraceOptions]. RocksJava's trace writer API
+ * does not expose filter, sampling or replay controls.
  */
 expect fun RocksDB.startTrace(traceOptions: TraceOptions, tracePath: String): TraceSession
 

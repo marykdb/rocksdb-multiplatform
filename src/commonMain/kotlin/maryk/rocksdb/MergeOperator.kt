@@ -6,3 +6,9 @@ package maryk.rocksdb
  * value.
  */
 expect abstract class MergeOperator : RocksObject
+
+/** Installs RocksDB's built-in sum of unsigned 64-bit little-endian values. */
+expect fun Options.setUInt64AddMergeOperator(): Options
+
+/** Installs RocksDB's built-in sum of unsigned 64-bit little-endian values. */
+expect fun ColumnFamilyOptions.setUInt64AddMergeOperator(): ColumnFamilyOptions

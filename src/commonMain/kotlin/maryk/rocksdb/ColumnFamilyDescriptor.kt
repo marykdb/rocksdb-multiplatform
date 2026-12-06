@@ -6,8 +6,9 @@ expect class ColumnFamilyDescriptor(
     columnFamilyOptions: ColumnFamilyOptions
 ) {
     /**
-     * Creates a new Column Family using a name and default
-     * options,
+     * Creates a descriptor with new default options. Close [getOptions] when
+     * you finish using the options.
+     *
      * @param columnFamilyName name of column family.
      */
     constructor(columnFamilyName: ByteArray)

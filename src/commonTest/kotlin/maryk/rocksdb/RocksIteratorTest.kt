@@ -1,13 +1,70 @@
 package maryk.rocksdb
 
 import maryk.assertContentEquals
+import maryk.allocateDirectByteBuffer
+import maryk.limit
+import maryk.position
 import maryk.rocksdb.util.createTestDBFolder
+import maryk.wrapByteBuffer
 import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class RocksIteratorTest {
     private fun createTestFolder() = createTestDBFolder("RocksIteratorTest")
+
+    @Test
+    fun seeksAndCopiesUsingOnlyTheRequestedBufferWindow() {
+        openRocksDB(createTestFolder()).use { db ->
+            val key = byteArrayOf(1, 0, 3)
+            val value = byteArrayOf(5, 6, 7, 8)
+            db.put(byteArrayOf(), byteArrayOf(0))
+            db.put(key, value)
+            db.put(byteArrayOf(3), byteArrayOf())
+            db.newIterator().use { iterator ->
+                wrapByteBuffer(byteArrayOf(99, 1, 0, 3, 99)) { seek ->
+                    seek.position(1)
+                    seek.limit(4)
+                    assertTrue(db.keyExistsInBuffer(seek))
+                    assertEquals(1, seek.position())
+                    iterator.seek(seek)
+                    assertEquals(4, seek.position())
+                }
+                val destination = ByteArray(5) { -1 }
+                assertEquals(3, iterator.key(destination, 1, 2))
+                assertContentEquals(byteArrayOf(-1, 1, 0, -1, -1), destination)
+                assertEquals(4, iterator.value(ByteArray(0)))
+                assertFailsWith<IndexOutOfBoundsException> { iterator.key(destination, 4, 2) }
+
+                allocateDirectByteBuffer(8) { output ->
+                    output.position(2)
+                    assertEquals(4, iterator.value(output))
+                    assertEquals(2, output.position())
+                    assertEquals(4, output.remaining())
+                    val actual = ByteArray(4)
+                    output[actual]
+                    assertContentEquals(value, actual)
+                }
+                allocateDirectByteBuffer(4) { seek ->
+                    seek.put(byteArrayOf(99, 1, 0, 3))
+                    seek.position(1)
+                    assertTrue(db.keyExistsInBuffer(seek))
+                    assertEquals(1, seek.position())
+                    seek.put(1, 2)
+                    seek.limit(2)
+                    assertFalse(db.keyExistsInBuffer(seek))
+                    iterator.seekForPrev(seek)
+                    assertEquals(2, seek.position())
+                    assertContentEquals(key, iterator.key())
+                }
+                iterator.seekToLast()
+                assertEquals(0, iterator.value(destination, destination.size, 0))
+            }
+            allocateDirectByteBuffer(0) { assertTrue(db.keyExistsInBuffer(it)) }
+        }
+    }
 
     @Test
     fun refresh() {

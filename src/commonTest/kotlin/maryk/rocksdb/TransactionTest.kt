@@ -521,13 +521,9 @@ class TransactionTest : AbstractTransactionTest() {
         val columnFamilyHandles = mutableListOf<ColumnFamilyHandle>()
 
         val txnDb = try {
-            openTransactionDB(
-                options,
-                txnDbOptions,
-                dbFolder,
-                columnFamilyDescriptors,
-                columnFamilyHandles
-            )
+            defaultColumnFamilyOptions.use {
+                openTransactionDB(options, txnDbOptions, dbFolder, columnFamilyDescriptors, columnFamilyHandles)
+            }
         } catch (e: RocksDBException) {
             columnFamilyOptions.close()
             txnDbOptions.close()

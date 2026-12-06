@@ -47,11 +47,13 @@ import rocksdb.rocksdb_readoptions_set_fill_cache
 import rocksdb.rocksdb_readoptions_set_prefix_same_as_start
 import rocksdb.rocksdb_readoptions_set_read_tier
 import rocksdb.rocksdb_readoptions_set_snapshot
+import rocksdb.rocksdb_readoptions_set_timestamp
+import rocksdb.rocksdb_readoptions_set_iter_start_ts
 import rocksdb.rocksdb_readoptions_set_tailing
 import rocksdb.rocksdb_readoptions_set_verify_checksums
 import rocksdb.rocksdb_readoptions_set_iterate_upper_bound
 import rocksdb.rocksdb_readoptions_set_iterate_lower_bound
-import rocksdb.rocksdb_readoptions_set_table_filter
+import rocksdb.rocksdb_readoptions_set_table_filter_handle
 import rocksdb.rocksdb_table_filter_destroy
 import kotlin.experimental.ExperimentalNativeApi
 import kotlinx.cinterop.allocArray
@@ -65,13 +67,17 @@ actual class ReadOptions private constructor(val native: CPointer<rocksdb_readop
     private var snapshot: Snapshot? = null
     private var upperBound: BoundBuffer? = null
     private var lowerBound: BoundBuffer? = null
+    private var timestamp: BoundBuffer? = null
+    private var iterStartTs: BoundBuffer? = null
     private var tableFilterRegistration: TableFilterRegistration? = null
     private val borrowedIterators = mutableSetOf<AbstractRocksIterator<*>>()
     private val iteratorRegistryGuard = NativeLifecycleGuard()
 
     internal fun registerBorrowedIterator(iterator: AbstractRocksIterator<*>): Boolean {
         // Primitive options are copied by the engine. These resources are borrowed.
-        if (upperBound == null && lowerBound == null && tableFilterRegistration == null) return false
+        val hasBorrowedResource = upperBound != null || lowerBound != null ||
+            timestamp != null || iterStartTs != null || tableFilterRegistration != null
+        if (!hasBorrowedResource) return false
         iteratorRegistryGuard.withLock { borrowedIterators += iterator }
         return true
     }
@@ -93,6 +99,60 @@ actual class ReadOptions private constructor(val native: CPointer<rocksdb_readop
         }
     )
 
+    actual constructor(verifyChecksums: Boolean, fillCache: Boolean) : this() {
+        setVerifyChecksums(verifyChecksums)
+        setFillCache(fillCache)
+    }
+
+    internal fun copyNativePortableOptions(): ReadOptions {
+        checkOpenForRead()
+        val copy = ReadOptions(verifyChecksums(), fillCache())
+        try {
+            copy.setPrefixSameAsStart(prefixSameAsStart())
+                .setReadaheadSize(readaheadSize())
+                .setAutoPrefixMode(autoPrefixMode())
+                .setTotalOrderSeek(totalOrderSeek())
+                .setAsyncIo(asyncIo())
+                .setDeadline(deadline())
+                .setIoTimeout(ioTimeout())
+                .setBackgroundPurgeOnIteratorCleanup(backgroundPurgeOnIteratorCleanup())
+                .setIgnoreRangeDeletions(ignoreRangeDeletions())
+                .setMaxSkippableInternalKeys(maxSkippableInternalKeys())
+                .setPinData(pinData())
+                .setValueSizeSoftLimit(valueSizeSoftLimit())
+                .setReadTier(readTier())
+                .setTailing(tailing())
+            copyReadAttachmentsTo(copy)
+            return copy
+        } catch (failure: Throwable) {
+            copy.close()
+            throw failure
+        }
+    }
+
+    internal fun copyNativeReadOptions(): ReadOptions {
+        checkOpenForRead()
+        val copy = ReadOptions(checkNotNull(rocksdb.rocksdb_readoptions_create_copy(native)) {
+            "Unable to allocate a copy of the RocksDB read options."
+        })
+        try {
+            copyReadAttachmentsTo(copy)
+            return copy
+        } catch (failure: Throwable) {
+            copy.close()
+            throw failure
+        }
+    }
+
+    private fun copyReadAttachmentsTo(copy: ReadOptions) {
+        copy.setSnapshot(snapshot)
+        upperBound?.toSlice()?.use { copy.setIterateUpperBound(it) }
+        lowerBound?.toSlice()?.use { copy.setIterateLowerBound(it) }
+        timestamp?.toSlice()?.use { copy.setTimestamp(it) }
+        iterStartTs?.toSlice()?.use { copy.setIterStartTs(it) }
+        tableFilterRegistration?.let { copy.attachTableFilter(it.filter) }
+    }
+
     override fun close() {
         if (tryClose()) {
             invalidateBorrowedIterators()
@@ -100,6 +160,10 @@ actual class ReadOptions private constructor(val native: CPointer<rocksdb_readop
             upperBound = null
             lowerBound?.free()
             lowerBound = null
+            timestamp?.free()
+            timestamp = null
+            iterStartTs?.free()
+            iterStartTs = null
             snapshot = null
             rocksdb_readoptions_destroy(native)
             tableFilterRegistration?.close()
@@ -116,7 +180,7 @@ actual class ReadOptions private constructor(val native: CPointer<rocksdb_readop
         val registration = TableFilterRegistration(tableFilter, tableFilter.createNativeCopy())
         try {
             invalidateBorrowedIterators()
-            rocksdb_readoptions_set_table_filter(native, registration.native)
+            rocksdb_readoptions_set_table_filter_handle(native, registration.native)
         } catch (failure: Throwable) {
             registration.close()
             throw failure
@@ -295,6 +359,49 @@ actual class ReadOptions private constructor(val native: CPointer<rocksdb_readop
         rocksdb_readoptions_set_snapshot(native, snapshot?.native)
         this.snapshot = snapshot
         return this
+    }
+
+    actual fun setTimestamp(timestamp: AbstractSlice<*>?): ReadOptions {
+        checkOwningHandle()
+        this.timestamp = updateTimestampBound(this.timestamp, timestamp) { pointer, length ->
+            rocksdb_readoptions_set_timestamp(native, pointer, length)
+        }
+        return this
+    }
+
+    actual fun timestamp(): Slice? {
+        checkOwningHandle()
+        return timestamp?.toSlice()
+    }
+
+    actual fun setIterStartTs(iterStartTs: AbstractSlice<*>?): ReadOptions {
+        checkOwningHandle()
+        this.iterStartTs = updateTimestampBound(this.iterStartTs, iterStartTs) { pointer, length ->
+            rocksdb_readoptions_set_iter_start_ts(native, pointer, length)
+        }
+        return this
+    }
+
+    actual fun iterStartTs(): Slice? {
+        checkOwningHandle()
+        return iterStartTs?.toSlice()
+    }
+
+    private inline fun updateTimestampBound(
+        current: BoundBuffer?,
+        slice: AbstractSlice<*>?,
+        setter: (CPointer<ByteVar>?, size_t) -> Unit,
+    ): BoundBuffer? {
+        if (slice == null) {
+            invalidateBorrowedIterators()
+            setter(null, 0u)
+            current?.free()
+            return null
+        }
+        return updateBound(current, slice) { pointer, length ->
+            invalidateBorrowedIterators()
+            setter(pointer, length)
+        }
     }
 
     actual fun iterateUpperBound(): Slice? = upperBound?.toSlice()

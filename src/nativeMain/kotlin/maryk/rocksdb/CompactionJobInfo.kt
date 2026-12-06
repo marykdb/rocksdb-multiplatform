@@ -5,12 +5,15 @@ package maryk.rocksdb
 import cnames.structs.rocksdb_compactionjobinfo_t
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.UnsafeNumber
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
 import maryk.asSizeT
+import maryk.convertToStatus
 import maryk.sizeTToInt
 import maryk.sizeTToLong
 import maryk.toByteArray
@@ -45,10 +48,15 @@ import rocksdb.rocksdb_compactionjobinfo_output_file_at
 import rocksdb.rocksdb_compactionjobinfo_output_files_count
 import rocksdb.rocksdb_compactionjobinfo_output_level
 import rocksdb.rocksdb_compactionjobinfo_output_records
+import rocksdb.rocksdb_compactionjobinfo_status
 import rocksdb.rocksdb_compactionjobinfo_stats
+import rocksdb.rocksdb_compactionjobinfo_table_properties_count
+import rocksdb.rocksdb_compactionjobinfo_table_properties_key_at
+import rocksdb.rocksdb_compactionjobinfo_table_properties_value_at
 import rocksdb.rocksdb_compactionjobinfo_thread_id
 import rocksdb.rocksdb_compactionjobinfo_total_input_bytes
 import rocksdb.rocksdb_compactionjobinfo_total_output_bytes
+import rocksdb.rocksdb_free
 
 actual class CompactionJobInfo internal constructor(native: CPointer<rocksdb_compactionjobinfo_t>) {
     private val columnFamilyNameValue = memScoped {
@@ -58,9 +66,36 @@ actual class CompactionJobInfo internal constructor(native: CPointer<rocksdb_com
         }.toByteArray(length.value)
     }
     private val baseInputLevelValue = rocksdb_compactionjobinfo_base_input_level(native)
+    private val statusValue = memScoped {
+        val error = alloc<CPointerVar<ByteVar>>().apply { value = null }
+        rocksdb_compactionjobinfo_status(native, error.ptr)
+        val message = error.value
+        if (message == null) {
+            Status(StatusCode.Ok, StatusSubCode.None, null)
+        } else {
+            try {
+                val text = message.toKString()
+                convertToStatus(text) ?: Status(StatusCode.Undefined, null, text)
+            } finally {
+                rocksdb_free(message)
+            }
+        }
+    }
     private val outputLevelValue = rocksdb_compactionjobinfo_output_level(native)
     private val inputFilesValue = collectPaths(native, ::rocksdb_compactionjobinfo_input_files_count, ::rocksdb_compactionjobinfo_input_file_at)
     private val outputFilesValue = collectPaths(native, ::rocksdb_compactionjobinfo_output_files_count, ::rocksdb_compactionjobinfo_output_file_at)
+    private val tablePropertiesValue = memScoped {
+        val length = alloc<size_tVar>()
+        val count = sizeTToInt(rocksdb_compactionjobinfo_table_properties_count(native), "compaction table count")
+        buildMap {
+            repeat(count) { index ->
+                val name = requireNotNull(rocksdb_compactionjobinfo_table_properties_key_at(native, index.asSizeT(), length.ptr))
+                    .toByteArray(length.value).decodeToString()
+                val properties = requireNotNull(rocksdb_compactionjobinfo_table_properties_value_at(native, index.asSizeT()))
+                put(name, copyCompactionTableProperties(properties))
+            }
+        }
+    }
     private val compactionReasonValue = compactionReasonFromValue(rocksdb_compactionjobinfo_compaction_reason(native))
     private val threadIdValue = rocksdb_compactionjobinfo_thread_id(native).toCheckedLong("compaction thread id")
     private val jobIdValue = rocksdb_compactionjobinfo_job_id(native)
@@ -92,10 +127,14 @@ actual class CompactionJobInfo internal constructor(native: CPointer<rocksdb_com
     }
 
     actual fun columnFamilyName(): ByteArray = columnFamilyNameValue.copyOf()
+
+    actual fun status(): Status = statusValue
     actual fun baseInputLevel(): Int = baseInputLevelValue
     actual fun outputLevel(): Int = outputLevelValue
     actual fun inputFiles(): List<String> = inputFilesValue.toList()
     actual fun outputFiles(): List<String> = outputFilesValue.toList()
+
+    actual fun tableProperties(): Map<String, TableProperties> = tablePropertiesValue.toMap()
     actual fun elapsedMicros(): Long = statsValue.elapsedMicros()
     actual fun numCorruptKeys(): Long = statsValue.numCorruptKeys()
     actual fun inputRecords(): Long = statsValue.numInputRecords()

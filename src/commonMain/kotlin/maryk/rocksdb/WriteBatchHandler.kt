@@ -37,5 +37,9 @@ abstract class WriteBatchHandler {
  */
 expect fun WriteBatch.iterate(handler: WriteBatchHandler)
 
-/** Reconstruct a batch from [WriteBatch.data]. Iteration validates the record contents. */
+/**
+ * Reconstructs a batch from trusted RocksDB data for inspection, preserving WAL
+ * markers and numeric family IDs. Use [RocksDB.importWriteBatch] to validate
+ * serialized application writes and remap their column families before replay.
+ */
 expect fun writeBatchFromData(serialized: ByteArray): WriteBatch

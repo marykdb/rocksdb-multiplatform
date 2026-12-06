@@ -4,11 +4,141 @@ import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class ResourceConfigurationTest {
     init { loadRocksDBLibrary() }
+
+    @Test
+    fun optionsExposeAttachedResourcesAndWalRecoveryMode() {
+        LRUCache(4L * 1024 * 1024).use { cache ->
+            WriteBufferManager(2L * 1024 * 1024, cache).use { manager ->
+                SstPartitionerFixedPrefixFactory(2).use { partitioner ->
+                    ConcurrentTaskLimiterImpl("configuration", 1).use { limiter ->
+                        Options().use { options ->
+                            val table = BlockBasedTableConfig()
+                            assertNull(options.tableFormatConfig())
+                            assertNull(options.rowCache())
+                            assertNull(options.configuredWriteBufferManager())
+                            assertNull(options.sstPartitionerFactory())
+                            assertNull(options.compactionThreadLimiter())
+                            assertSame(options, options.setTableFormatConfig(table))
+                            assertSame(options, options.setRowCache(cache))
+                            assertSame(options, options.setWriteBufferManager(manager))
+                            assertSame(options, options.setSstPartitionerFactory(partitioner))
+                            assertSame(options, options.setCompactionThreadLimiter(limiter))
+                            assertSame(table, options.tableFormatConfig())
+                            assertSame(cache, options.rowCache())
+                            assertSame(manager, options.configuredWriteBufferManager())
+                            assertSame(partitioner, options.sstPartitionerFactory())
+                            assertSame(limiter, options.compactionThreadLimiter())
+                            for (mode in WALRecoveryMode.entries) {
+                                assertSame(options, options.setWalRecoveryMode(mode))
+                                assertEquals(mode, options.walRecoveryMode())
+                            }
+                        }
+                        ColumnFamilyOptions().use { options ->
+                            assertNull(options.sstPartitionerFactory())
+                            assertNull(options.compactionThreadLimiter())
+                            options.setSstPartitionerFactory(partitioner)
+                            options.setCompactionThreadLimiter(limiter)
+                            assertSame(partitioner, options.sstPartitionerFactory())
+                            assertSame(limiter, options.compactionThreadLimiter())
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun combinedOptionsInstallSingleFilters() {
+        RemoveEmptyValueCompactionFilter().use { filter ->
+            val db = Options().setCreateIfMissing(true).setDisableAutoCompactions(true).use { options ->
+                assertNull(options.compactionFilter())
+                assertSame(options, options.setCompactionFilter(filter))
+                assertSame(filter, options.compactionFilter())
+                openRocksDB(options, createTestDBFolder("options-compaction-filter-single"))
+            }
+            db.use(::verifyCompactionFilter)
+        }
+    }
+
+    @Test
+    fun defaultFamilyOpensWithACompactionFilterFactory() {
+        val factory = object : AbstractCompactionFilterFactory<RemoveEmptyValueCompactionFilter>() {
+            override fun name() = "RemoveEmptyValues"
+            override fun createCompactionFilter(context: AbstractCompactionFilterContext) =
+                RemoveEmptyValueCompactionFilter()
+        }
+        factory.use {
+            val db = DBOptions().setCreateIfMissing(true).use { dbOptions ->
+                ColumnFamilyOptions().setDisableAutoCompactions(true).use { options ->
+                    assertNull(options.compactionFilterFactory())
+                    assertSame(options, options.setCompactionFilterFactory(factory))
+                    assertSame(factory, options.compactionFilterFactory())
+                    openRocksDB(dbOptions, options, createTestDBFolder("options-compaction-filter-factory"))
+                }
+            }
+            db.use(::verifyCompactionFilter)
+        }
+    }
+
+    private fun verifyCompactionFilter(db: RocksDB) {
+        val removed = byteArrayOf(1)
+        val retained = byteArrayOf(2)
+        FlushOptions().setWaitForFlush(true).use { flush ->
+            repeat(2) { batch ->
+                db.put(removed, byteArrayOf())
+                db.put(retained, byteArrayOf(batch.toByte()))
+                db.flush(flush)
+            }
+        }
+        assertContentEquals(byteArrayOf(), db.get(removed))
+        db.compactRange()
+        assertNull(db.get(removed))
+        assertContentEquals(byteArrayOf(1), db.get(retained))
+    }
+
+    @Test
+    fun environmentOptionsReturnTheAttachedRateLimiter() {
+        RateLimiter(100_000_000).use { first ->
+            RateLimiter(200_000_000).use { second ->
+                EnvOptions().use { options ->
+                    assertNull(options.rateLimiter())
+                    options.setRateLimiter(first)
+                    assertSame(first, options.rateLimiter())
+                    options.setRateLimiter(second)
+                    assertSame(second, options.rateLimiter())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun uint64AdditionUsesTheEngineOperatorForDefaultAndNamedFamilies() {
+        val key = byteArrayOf(1)
+        val max = ByteArray(8) { -1 }
+        val two = byteArrayOf(2, 0, 0, 0, 0, 0, 0, 0)
+        val one = byteArrayOf(1, 0, 0, 0, 0, 0, 0, 0)
+        Options().setCreateIfMissing(true).setUInt64AddMergeOperator().use { options ->
+            openRocksDB(options, createTestDBFolder("uint64-add")).use { db ->
+                ColumnFamilyOptions().setUInt64AddMergeOperator().use { familyOptions ->
+                    db.createColumnFamily(ColumnFamilyDescriptor("counters".encodeToByteArray(), familyOptions)).use { family ->
+                        db.merge(key, max)
+                        db.merge(key, two)
+                        db.merge(family, key, max)
+                        db.merge(family, key, two)
+                        FlushOptions().setWaitForFlush(true).use { flush -> db.flush(flush, listOf(family)) }
+                        assertContentEquals(one, db.get(key))
+                        assertContentEquals(one, db.get(family, key))
+                    }
+                }
+            }
+        }
+    }
 
     @Test
     fun realFlushesUseTheSharedRateLimiterAndExposeCounters() {

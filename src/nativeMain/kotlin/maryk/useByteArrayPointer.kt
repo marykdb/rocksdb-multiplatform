@@ -20,6 +20,9 @@ internal inline fun <R> ByteArray.usePointer(block: (CPointer<ByteVar>) -> R): R
     }
 }
 
+internal inline fun <R> ByteArray?.useOptionalPointer(block: (CPointer<ByteVar>?) -> R): R =
+    if (this == null) block(null) else usePointer(block)
+
 internal inline fun <R> usePointers(
     first: ByteArray,
     second: ByteArray,

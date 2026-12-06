@@ -114,7 +114,7 @@ class AdvancedOptionsTest {
                     }
 
                     assertTrue(sequences.isNotEmpty())
-                    assertTrue(sequences.zipWithNext().all { (current, next) -> current <= next })
+                    assertTrue(sequences.isSorted())
                 }
             }
         }

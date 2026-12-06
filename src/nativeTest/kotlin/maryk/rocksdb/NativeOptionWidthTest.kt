@@ -34,21 +34,21 @@ class NativeOptionWidthTest {
             )
             val beyond32Bits = 1L shl 32
             for ((set, get) in fields) {
-                set(UInt.MAX_VALUE.toLong())
+                val _ = set(UInt.MAX_VALUE.toLong())
                 assertEquals(UInt.MAX_VALUE.toLong(), get())
                 if (sizeOf<size_tVar>() == 4L) {
                     assertFailsWith<IllegalArgumentException> { set(beyond32Bits) }
                     assertEquals(UInt.MAX_VALUE.toLong(), get())
                 } else {
-                    set(beyond32Bits)
+                    val _ = set(beyond32Bits)
                     assertEquals(beyond32Bits, get())
-                    set(Long.MAX_VALUE)
+                    val _ = set(Long.MAX_VALUE)
                     assertEquals(Long.MAX_VALUE, get())
                 }
                 val unchanged = get()
                 assertFailsWith<IllegalArgumentException> { set(-1) }
                 assertEquals(unchanged, get())
-                set(0)
+                val _ = set(0)
                 assertEquals(0L, get())
             }
         }

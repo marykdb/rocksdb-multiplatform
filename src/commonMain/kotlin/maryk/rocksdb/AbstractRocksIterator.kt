@@ -1,5 +1,7 @@
 package maryk.rocksdb
 
+import maryk.ByteBuffer
+
 /**
  * Base class implementation for Rocks Iterators
  * in the Java API
@@ -47,6 +49,9 @@ expect abstract class AbstractRocksIterator<P : RocksObject> : RocksObject, Rock
      */
     override fun seek(target: ByteArray)
 
+    /** Seeks using the buffer's remaining bytes and advances its position to its limit. */
+    fun seek(target: ByteBuffer)
+
     /**
      * Position at the first entry in the source whose key is that or
      * before target.
@@ -58,6 +63,9 @@ expect abstract class AbstractRocksIterator<P : RocksObject> : RocksObject, Rock
      * key prefix to seek for.
      */
     override fun seekForPrev(target: ByteArray)
+
+    /** Seeks backward using the remaining bytes and advances the buffer's position to its limit. */
+    fun seekForPrev(target: ByteBuffer)
 
     /**
      * Moves to the next entry in the source.  After this call, Valid() is

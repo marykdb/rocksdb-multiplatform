@@ -2,7 +2,7 @@ package maryk.rocksdb
 
 /**
  * Represents the different types of tickers in RocksDB.
- * Values match the C++ Tickers enum in RocksDB 11.8.1 statistics.h.
+ * Values match the C++ Tickers enum in RocksDB 11.14.0 statistics.h.
  * These IDs can change between releases and differ from the Java enum IDs.
  */
 actual enum class TickerType(val value: UInt) {
@@ -262,5 +262,5 @@ actual enum class TickerType(val value: UInt) {
     ATOMIC_FLUSH_REQUEST_REASON_MEMTABLE_MAX_RANGE_DELETIONS(258u),
     ATOMIC_FLUSH_REQUEST_REASON_OTHER(259u),
     FILE_SUBMIT_ASYNC_READ_FALLBACK(262u),
-    TICKER_ENUM_MAX(263u);
+    TICKER_ENUM_MAX(269u);
 }

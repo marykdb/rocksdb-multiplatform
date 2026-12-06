@@ -29,11 +29,11 @@ actual class SstFileReaderIterator internal constructor(
         openDelegate().seekForPrev(target)
     }
 
-    override fun seek(target: ByteBuffer) {
+    actual override fun seek(target: ByteBuffer) {
         openDelegate().seek(target)
     }
 
-    override fun seekForPrev(target: ByteBuffer) {
+    actual override fun seekForPrev(target: ByteBuffer) {
         openDelegate().seekForPrev(target)
     }
 
@@ -59,7 +59,11 @@ actual class SstFileReaderIterator internal constructor(
 
     actual fun key(): ByteArray = openDelegate().key()
 
+    actual fun key(target: ByteBuffer): Int = openDelegate().key(target)
+
     actual fun value(): ByteArray = openDelegate().value()
+
+    actual fun value(target: ByteBuffer): Int = openDelegate().value(target)
 
     override fun close() {
         synchronized(reader) {

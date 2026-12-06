@@ -123,6 +123,46 @@ class ExpandedLiveOptionsTest {
             }
         }
     }
+
+    @Test
+    fun liveLevelSizingUpdatesAndResetsEachSettingIndependently() {
+        val multiplier = "max_bytes_for_level_multiplier"
+        val additional = "max_bytes_for_level_multiplier_additional"
+        Options().setCreateIfMissing(true).setLevelCompactionDynamicLevelBytes(false)
+            .configureLevelSizeMultipliers(intArrayOf(1, 2, 4)).use { options ->
+                openRocksDB(options, createTestDBFolder("live-level-sizing")).use { db ->
+                    mutableLevelSizingOptionsBuilder(maxBytesForLevelMultiplier = 7).use { builder ->
+                        builder.build().use { db.setOptions(it) }
+                    }
+                    val configured = db.effectiveColumnFamilyOptions()
+                    assertEquals(7.0, configured[multiplier]?.toDouble())
+                    assertEquals("1:2:4", configured[additional]?.trim('{', '}'))
+
+                    val multipliers = intArrayOf(1, 3)
+                    mutableLevelSizingOptionsBuilder(additionalLevelMultipliers = multipliers).use { builder ->
+                        multipliers[1] = 9
+                        builder.build().use { db.setOptions(it) }
+                    }
+                    assertEquals("1:3", db.effectiveColumnFamilyOptions()[additional]?.trim('{', '}'))
+
+                    mutableLevelSizingOptionsBuilder(additionalLevelMultipliers = intArrayOf()).use { builder ->
+                        builder.build().use { db.setOptions(it) }
+                    }
+                    val reset = db.effectiveColumnFamilyOptions()
+                    assertEquals(7.0, reset[multiplier]?.toDouble())
+                    assertEquals("1", reset[additional]?.trim('{', '}'))
+                }
+            }
+    }
+
+    @Test
+    fun liveLevelSizingRejectsNonpositiveMultipliers() {
+        assertFailsWith<IllegalArgumentException> { mutableLevelSizingOptionsBuilder(0).close() }
+        assertFailsWith<IllegalArgumentException> {
+            mutableLevelSizingOptionsBuilder(additionalLevelMultipliers = intArrayOf(1, -2)).close()
+        }
+    }
+
     @Test
     fun newBuilderGettersRequireAnExplicitValue() {
         mutableColumnFamilyOptionsBuilder().use { builder ->

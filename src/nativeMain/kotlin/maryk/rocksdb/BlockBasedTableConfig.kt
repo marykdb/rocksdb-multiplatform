@@ -44,6 +44,7 @@ actual class BlockBasedTableConfig actual constructor() : TableFormatConfig() {
     private var wholeKeyFiltering = true
     private var filterPolicy: FilterPolicy? = null
     private var formatVersion = 7
+    private var optimizeKeyCommonPrefixValue = OptimizeKeyCommonPrefix.kIfFastSeek
     private var checksumType: ChecksumType = ChecksumType.kXXH3
     private var indexType: IndexType = IndexType.kBinarySearch
     private var indexSearchType: IndexSearchType = IndexSearchType.kBinary
@@ -94,6 +95,7 @@ actual class BlockBasedTableConfig actual constructor() : TableFormatConfig() {
                 rocksdb.rocksdb_block_based_options_set_filter_policy(native, policy.createNativeCopy())
             }
             rocksdb_block_based_options_set_format_version(native, formatVersion)
+            rocksdb.rocksdb_block_based_options_set_optimize_key_common_prefix(native, optimizeKeyCommonPrefixValue.ordinal)
             rocksdb_block_based_options_set_checksum(native, checksumType.value)
             rocksdb_block_based_options_set_index_type(native, indexType.value.toInt())
             rocksdb.rocksdb_block_based_options_set_index_block_search_type(native, indexSearchType.ordinal)
@@ -229,6 +231,13 @@ actual class BlockBasedTableConfig actual constructor() : TableFormatConfig() {
     }
 
     actual fun formatVersion(): Int = formatVersion
+
+    actual fun setOptimizeKeyCommonPrefix(optimizeKeyCommonPrefix: OptimizeKeyCommonPrefix): BlockBasedTableConfig {
+        optimizeKeyCommonPrefixValue = optimizeKeyCommonPrefix
+        return this
+    }
+
+    actual fun optimizeKeyCommonPrefix(): OptimizeKeyCommonPrefix = optimizeKeyCommonPrefixValue
 
     actual fun setChecksumType(checksumType: ChecksumType): BlockBasedTableConfig {
         this.checksumType = checksumType

@@ -43,8 +43,8 @@ expect object OptionsUtil {
     ): LoadedOptions
 
     /**
-     * Resolves the latest OPTIONS filename once in [env] and loads that generation
-     * with explicit callback configuration. Use the same environment in [configOptions] and [env].
+     * Loads one OPTIONS generation with RocksDB's latest-file and manifest selection,
+     * then configures callbacks. Use the same environment in [configOptions] and [env].
      */
     @Throws(RocksDBException::class)
     fun loadLatestOptions(
@@ -56,6 +56,18 @@ expect object OptionsUtil {
 
     @Throws(RocksDBException::class)
     fun getLatestOptionsFileName(dbPath: String, env: Env): String
+}
+
+internal fun verifyLatestOptionsFile(expected: String, actual: String, dbPath: String) {
+    if (expected != actual) {
+        throw RocksDBException("The selected OPTIONS file in '$dbPath' changed while loading.")
+    }
+}
+
+internal fun verifyLatestOptionsFamilies(selected: Set<String>, loaded: Collection<String>, path: String) {
+    if (!loaded.containsAll(selected)) {
+        throw RocksDBException("The OPTIONS snapshot at '$path' is missing a selected column family.")
+    }
 }
 
 /**

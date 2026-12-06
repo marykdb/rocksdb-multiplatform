@@ -235,3 +235,8 @@ actual fun ByteBuffer.flip() {
 actual fun ByteBuffer.limit(newLimit: Int) {
     this.limit(newLimit)
 }
+
+actual fun ByteBuffer.position(newPosition: Int) {
+    require(newPosition in 0..limit) { "Position must be between zero and the limit." }
+    position = newPosition
+}

@@ -1,3 +1,4 @@
+@file:MustUseReturnValues
 @file:OptIn(kotlinx.cinterop.UnsafeNumber::class)
 
 package maryk.rocksdb
@@ -28,7 +29,7 @@ actual fun openTransactionDB(
     require(columnFamilyDescriptors.isNotEmpty()) { "columnFamilyDescriptors must not be empty" }
     dbOptions.checkOwningHandle()
     transactionDbOptions.checkOwningHandle()
-    columnFamilyDescriptors.forEach { it.getOptions().checkOwningHandle() }
+    columnFamilyDescriptors.forEach { it.getOptions().checkOpenForDescriptor() }
     val defaultFamilyName = defaultColumnFamily
     if (columnFamilyDescriptors.none { it.getName().contentEquals(defaultFamilyName) }) {
         throw IllegalArgumentException("Default column family descriptor should always be included")
@@ -36,7 +37,7 @@ actual fun openTransactionDB(
 
     return Unit.wrapWithNullErrorThrower { error ->
         memScoped {
-            val retainedReferences = dbOptions.retainedNativeReferences() +
+            val retainedReferences = dbOptions.retainedNativeReferences(columnFamilyDescriptors) +
                 columnFamilyDescriptors.flatMap { it.getOptions().retainedNativeReferences() }
             val optionsArray = allocArray<CPointerVar<rocksdb_options_t>>(columnFamilyDescriptors.size)
             val namesArray = allocArray<CPointerVar<ByteVar>>(columnFamilyDescriptors.size)

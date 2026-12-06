@@ -7,10 +7,12 @@ import maryk.toUByte
 import rocksdb.rocksdb_compactoptions_create
 import rocksdb.rocksdb_compactoptions_destroy
 import rocksdb.rocksdb_compactoptions_get_bottommost_level_compaction
+import rocksdb.rocksdb_compactoptions_get_canceled
 import rocksdb.rocksdb_compactoptions_get_change_level
 import rocksdb.rocksdb_compactoptions_get_exclusive_manual_compaction
 import rocksdb.rocksdb_compactoptions_get_target_level
 import rocksdb.rocksdb_compactoptions_set_bottommost_level_compaction
+import rocksdb.rocksdb_compactoptions_set_canceled
 import rocksdb.rocksdb_compactoptions_set_change_level
 import rocksdb.rocksdb_compactoptions_set_exclusive_manual_compaction
 import rocksdb.rocksdb_compactoptions_set_target_level
@@ -102,5 +104,27 @@ actual class CompactRangeOptions internal constructor(
         checkOwningHandle()
         rocksdb.rocksdb_compactoptions_set_max_subcompactions(native, maxSubcompactions)
         return this
+    }
+
+    actual fun setCanceled(canceled: Boolean): CompactRangeOptions {
+        checkOwningHandle()
+        rocksdb_compactoptions_set_canceled(native, canceled.toUByte())
+        return this
+    }
+
+    actual fun canceled(): Boolean {
+        checkOwningHandle()
+        return rocksdb_compactoptions_get_canceled(native).toBoolean()
+    }
+
+    actual fun setSkipMissingBlobFiles(skipMissingBlobFiles: Boolean): CompactRangeOptions {
+        checkOwningHandle()
+        rocksdb.rocksdb_compactoptions_set_skip_missing_blob_files(native, skipMissingBlobFiles.toUByte())
+        return this
+    }
+
+    actual fun skipMissingBlobFiles(): Boolean {
+        checkOwningHandle()
+        return rocksdb.rocksdb_compactoptions_get_skip_missing_blob_files(native).toBoolean()
     }
 }

@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package maryk.rocksdb
 
 @Throws(RocksDBException::class)
@@ -7,8 +9,10 @@ actual fun openOptimisticTransactionDB(
     columnFamilyDescriptors: List<ColumnFamilyDescriptor>,
     columnFamilyHandles: MutableList<ColumnFamilyHandle>
 ): OptimisticTransactionDB =
-    openWithColumnFamilyHandles(columnFamilyHandles) { handles ->
-        org.rocksdb.OptimisticTransactionDB.open(dbOptions, path, columnFamilyDescriptors, handles)
+    openWithColumnFamilyHandles(columnFamilyDescriptors, columnFamilyHandles) { handles ->
+        org.rocksdb.OptimisticTransactionDB.open(
+            dbOptions.validateOpenOptions(columnFamilyDescriptors), path, columnFamilyDescriptors, handles,
+        )
     }
 
 @Throws(RocksDBException::class)
@@ -16,4 +20,4 @@ actual fun openOptimisticTransactionDB(
     options: Options,
     path: String
 ): OptimisticTransactionDB =
-    org.rocksdb.OptimisticTransactionDB.open(options, path)
+    org.rocksdb.OptimisticTransactionDB.open(options.validateOpenOptions(), path)

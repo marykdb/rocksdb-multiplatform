@@ -16,6 +16,7 @@ import maryk.wrapWithErrorThrower
 import platform.posix.fclose
 import platform.posix.fopen
 import platform.posix.fputs
+import platform.posix.fwrite
 import rocksdb.rocksdb_options_set_merge_operator_name
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -27,6 +28,23 @@ import kotlin.test.assertTrue
 import kotlin.test.assertEquals
 
 class OptionsLoadingNativeTest {
+    @OptIn(UnsafeNumber::class)
+    @Test
+    fun latestLoadExcludesDroppedFamiliesEvenWhenTheyAppearInOptions() =
+        assertLatestOptionsUseManifestFamilies(
+            readFile = ::readStoredOptionsBytes,
+            writeFile = { path, contents ->
+                val file = checkNotNull(fopen(path, "wb"))
+                try {
+                    contents.usePointer { pointer ->
+                        assertEquals(contents.size.asSizeT(), fwrite(pointer, 1.asSizeT(), contents.size.asSizeT(), file))
+                    }
+                } finally {
+                    assertEquals(0, fclose(file))
+                }
+            },
+        )
+
     @Test
     fun storedCallbacksAreRestoredBeforeOpeningWithUnflushedMerges() {
         val a = byteArrayOf(65)

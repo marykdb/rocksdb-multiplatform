@@ -13,9 +13,12 @@ import maryk.toUByte
 import rocksdb.rocksdb_envoptions_create
 import rocksdb.rocksdb_envoptions_destroy
 
-actual class EnvOptions actual constructor() : RocksObject() {
-    internal val native: CPointer<rocksdb_envoptions_t> =
+actual class EnvOptions internal constructor(
+    internal val native: CPointer<rocksdb_envoptions_t>,
+) : RocksObject() {
+    actual constructor() : this(
         requireNotNull(rocksdb_envoptions_create()) { "Unable to allocate RocksDB environment options" }
+    )
 
     private var rateLimiter: RateLimiter? = null
 
@@ -141,5 +144,10 @@ actual class EnvOptions actual constructor() : RocksObject() {
         rocksdb.rocksdb_envoptions_set_rate_limiter(native, rateLimiter.native)
         this.rateLimiter = rateLimiter
         return this
+    }
+
+    actual fun rateLimiter(): RateLimiter? {
+        checkOwningHandle()
+        return rateLimiter
     }
 }

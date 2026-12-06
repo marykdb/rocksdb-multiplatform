@@ -8,6 +8,11 @@ actual fun Options.setWriteBufferManager(manager: WriteBufferManager): Options {
     return setWriteBufferManager(manager)
 }
 
+actual fun Options.configuredWriteBufferManager(): WriteBufferManager? {
+    check(isOwningHandle()) { "Options handle is closed" }
+    return writeBufferManager() as? WriteBufferManager
+}
+
 actual fun DBOptions.setWriteBufferManager(manager: WriteBufferManager): DBOptions {
     check(isOwningHandle()) { "DB options handle is closed" }
     check(manager.isOwningHandle()) { "Write buffer manager handle is closed" }

@@ -17,6 +17,11 @@ actual class Slice : AbstractSlice<ByteArray> {
         return data.copyOf()
     }
 
+    internal fun checkedData(): ByteArray {
+        checkOpen()
+        return data
+    }
+
     actual override fun clear() {
         data = ByteArray(0)
     }

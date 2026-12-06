@@ -20,7 +20,7 @@ import rocksdb.rocksdb_flushjobinfo_flush_reason
 import rocksdb.rocksdb_flushjobinfo_job_id
 import rocksdb.rocksdb_flushjobinfo_largest_seqno
 import rocksdb.rocksdb_flushjobinfo_smallest_seqno
-import rocksdb.rocksdb_flushjobinfo_table_properties
+import rocksdb.rocksdb_flushjobinfo_tableproperties
 import rocksdb.rocksdb_flushjobinfo_thread_id
 import rocksdb.rocksdb_flushjobinfo_triggered_writes_slowdown
 import rocksdb.rocksdb_flushjobinfo_triggered_writes_stop
@@ -39,7 +39,7 @@ actual class FlushJobInfo internal constructor(
     private val flushReasonValue: FlushReason,
 ) {
     internal constructor(native: CPointer<rocksdb_flushjobinfo_t>) : this(
-        columnFamilyIdValue = rocksdb_flushjobinfo_cf_id(native).toCheckedLong("flush column family id"),
+        columnFamilyIdValue = rocksdb_flushjobinfo_cf_id(native).toLong(),
         columnFamilyNameValue = memScoped {
             val length = alloc<size_tVar>()
             requireNotNull(rocksdb_flushjobinfo_cf_name(native, length.ptr)) {
@@ -65,7 +65,7 @@ actual class FlushJobInfo internal constructor(
         smallestSeqnoValue = rocksdb_flushjobinfo_smallest_seqno(native).toCheckedLong("flush smallest sequence number"),
         largestSeqnoValue = rocksdb_flushjobinfo_largest_seqno(native).toCheckedLong("flush largest sequence number"),
         tablePropertiesValue = TableProperties(
-            requireNotNull(rocksdb_flushjobinfo_table_properties(native)) {
+            requireNotNull(rocksdb_flushjobinfo_tableproperties(native)) {
                 "RocksDB returned null flush table properties"
             }
         ),

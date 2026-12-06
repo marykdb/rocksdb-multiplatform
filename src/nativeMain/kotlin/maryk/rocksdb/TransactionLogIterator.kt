@@ -19,7 +19,7 @@ import rocksdb.rocksdb_wal_iter_valid
 import kotlin.concurrent.Volatile
 
 @OptIn(ExperimentalForeignApi::class)
-actual class TransactionLogIterator internal constructor(
+actual open class WalIterator internal constructor(
     internal val native: CPointer<rocksdb_wal_iterator_t>,
     owner: RocksDB,
 ) : RocksObject() {
@@ -86,6 +86,11 @@ actual class TransactionLogIterator internal constructor(
         close()
     }
 }
+
+actual class TransactionLogIterator internal constructor(
+    native: CPointer<rocksdb_wal_iterator_t>,
+    owner: RocksDB,
+) : WalIterator(native, owner)
 
 actual class TransactionLogBatchResult internal constructor(
     private val sequenceNumberValue: Long,

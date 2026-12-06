@@ -126,6 +126,34 @@ class ColumnFamilyTest {
     }
 
     @Test
+    fun databaseOpenRejectsClosedDescriptorOptionsAcrossOpenModes() {
+        val path = createTestFolder()
+        val secondaryPath = createTestFolder()
+        val closedOptions = ColumnFamilyOptions().also { it.close() }
+        val descriptors = listOf(ColumnFamilyDescriptor(defaultColumnFamily, closedOptions))
+        val handles = mutableListOf<ColumnFamilyHandle>()
+
+        DBOptions().setCreateIfMissing(true).use { options ->
+            TransactionDBOptions().use { transactions ->
+                val openers: List<() -> RocksDB> = listOf(
+                    { openRocksDB(path, descriptors, handles) },
+                    { openRocksDB(options, path, descriptors, handles) },
+                    { openReadOnlyRocksDB(path, descriptors, handles) },
+                    { openReadOnlyRocksDB(options, path, descriptors, handles) },
+                    { openAsSecondaryRocksDB(options, path, secondaryPath, descriptors, handles) },
+                    { openTransactionDB(options, transactions, path, descriptors, handles) },
+                    { openOptimisticTransactionDB(options, path, descriptors, handles) },
+                    { openTtlDB(options, path, descriptors, handles, listOf(0), false) },
+                )
+                for (open in openers) {
+                    assertFailsWith<IllegalStateException> { open().close() }
+                    assertTrue(handles.isEmpty())
+                }
+            }
+        }
+    }
+
+    @Test
     fun columnFamilyDescriptorName() {
         val cfName = "some_name".encodeToByteArray()
 

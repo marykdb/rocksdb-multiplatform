@@ -3,12 +3,24 @@
 package maryk.rocksdb
 
 import cnames.structs.rocksdb_iterator_t
+import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.UnsafeNumber
+import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.plus
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.usePinned
+import kotlinx.cinterop.value
+import maryk.ByteBuffer
 import maryk.asSizeT
+import maryk.sizeTToInt
 import maryk.toBoolean
 import maryk.usePointer
 import maryk.wrapWithErrorThrower
+import platform.posix.memmove
+import platform.posix.size_tVar
 import rocksdb.rocksdb_iter_destroy
 import rocksdb.rocksdb_iter_get_error
 import rocksdb.rocksdb_iter_next
@@ -85,6 +97,12 @@ protected constructor(
         }
     }
 
+    actual fun seek(target: ByteBuffer) {
+        checkOwningHandle()
+        rocksdb_iter_seek(native, target.pointer() + target.position, target.remaining().asSizeT())
+        target.position = target.limit
+    }
+
     /**
      * Position at the first entry in the source whose key is that or
      * before target.
@@ -100,6 +118,51 @@ protected constructor(
         target.usePointer { targetPointer ->
             rocksdb_iter_seek_for_prev(native, targetPointer, target.size.asSizeT())
         }
+    }
+
+    actual fun seekForPrev(target: ByteBuffer) {
+        checkOwningHandle()
+        rocksdb_iter_seek_for_prev(native, target.pointer() + target.position, target.remaining().asSizeT())
+        target.position = target.limit
+    }
+
+    internal fun copyEntry(
+        target: ByteArray,
+        offset: Int,
+        len: Int,
+        read: (CPointer<rocksdb_iterator_t>, CPointer<size_tVar>) -> CPointer<ByteVar>?,
+    ): Int {
+        if (offset < 0 || len < 0 || offset > target.size - len) {
+            throw IndexOutOfBoundsException("offset=$offset, length=$len, array size=${target.size}")
+        }
+        return withEntryBytes(read) { source, size ->
+            val copied = minOf(size, len)
+            if (copied > 0) {
+                target.usePinned { pinned -> memmove(pinned.addressOf(offset), requireNotNull(source), copied.asSizeT()) }
+            }
+            size
+        }
+    }
+
+    internal fun copyEntry(
+        target: ByteBuffer,
+        read: (CPointer<rocksdb_iterator_t>, CPointer<size_tVar>) -> CPointer<ByteVar>?,
+    ): Int = withEntryBytes(read) { source, size ->
+        val destination = target.pointer() + target.position
+        val copied = minOf(size, target.remaining())
+        if (copied > 0) memmove(destination, requireNotNull(source), copied.asSizeT())
+        target.limit = target.position + copied
+        size
+    }
+
+    private inline fun <T> withEntryBytes(
+        read: (CPointer<rocksdb_iterator_t>, CPointer<size_tVar>) -> CPointer<ByteVar>?,
+        block: (CPointer<ByteVar>?, Int) -> T,
+    ): T = memScoped {
+        check(isValid()) { "Iterator is not valid." }
+        val length = alloc<size_tVar>()
+        val source = read(native, length.ptr)
+        block(source, sizeTToInt(length.value, "iterator entry"))
     }
 
     /**

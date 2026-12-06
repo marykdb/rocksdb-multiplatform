@@ -1,3 +1,5 @@
+@file:MustUseReturnValues
+
 package maryk.rocksdb
 
 @Throws(RocksDBException::class)

@@ -79,6 +79,36 @@ class PerfContextNativeTest {
     }
 
     @Test
+    fun blobCacheReadBytesAreTakenFromTheNativeReport() {
+        LRUCache(4L * 1024 * 1024).use { cache ->
+            Options().setCreateIfMissing(true).setEnableBlobFiles(true).setMinBlobSize(16).use { options ->
+                rocksdb.rocksdb_options_set_blob_cache(options.native, cache.native)
+                openRocksDB(options, createTestDBFolder("perf-blob-cache")).use { db ->
+                    val key = byteArrayOf(1)
+                    val value = ByteArray(128) { it.toByte() }
+                    db.put(key, value)
+                    FlushOptions().setWaitForFlush(true).use { db.flush(it) }
+                    assertContentEquals(value, db.get(key))
+
+                    val original = db.getPerfLevel()
+                    try {
+                        db.setPerfLevel(PerfLevel.ENABLE_COUNT)
+                        db.getPerfContext().use { context ->
+                            context.reset()
+                            assertEquals(0L, context.getBlobCacheReadByte())
+                            repeat(2) { assertContentEquals(value, db.get(key)) }
+                            assertEquals(2L, context.getBlobCacheHitCount())
+                            assertEquals(2L * value.size, context.getBlobCacheReadByte())
+                        }
+                    } finally {
+                        db.setPerfLevel(original)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     fun perfContextReportIsCopiedAndFreed() {
         val dbPath = createTestDBFolder("PerfContextNativeTest_report")
 

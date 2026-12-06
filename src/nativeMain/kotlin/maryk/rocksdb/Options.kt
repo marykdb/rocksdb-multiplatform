@@ -237,6 +237,7 @@ import rocksdb.rocksdb_options_set_max_write_buffer_number
 import rocksdb.rocksdb_options_set_min_write_buffer_number_to_merge
 import rocksdb.rocksdb_options_set_num_levels
 import rocksdb.rocksdb_options_set_paranoid_checks
+import rocksdb.rocksdb_get_options_from_string
 import rocksdb.rocksdb_options_set_prefix_extractor
 import rocksdb.rocksdb_options_set_sst_file_manager
 import rocksdb.rocksdb_options_set_target_file_size_base
@@ -246,12 +247,15 @@ import rocksdb.rocksdb_options_set_write_buffer_size
 import rocksdb.rocksdb_slicetransform_create_fixed_prefix
 import kotlin.experimental.ExperimentalNativeApi
 
-actual class Options private constructor(val native: CPointer<rocksdb_options_t>) :
+actual class Options internal constructor(
+    val native: CPointer<rocksdb_options_t>,
+    private var env: Env? = null,
+) :
     RocksObject(),
     DBOptionsInterface<Options> {
     private var statistics: Statistics? = null
-    private var writeBufferManager: WriteBufferManager? = null
-    private var env: Env? = null
+    internal var writeBufferManager: WriteBufferManager? = null
+        private set
     private var fifoCompactionOptions: CompactionOptionsFIFO? = null
     private var universalCompactionOptions: CompactionOptionsUniversal? = null
     internal var hasConfiguredCompressionOptions: Boolean = false
@@ -259,8 +263,43 @@ actual class Options private constructor(val native: CPointer<rocksdb_options_t>
     private var tableFormatConfig: TableFormatConfig? = null
     private var ownedComparator: AbstractComparator? = null
     private var sstFileManager: SstFileManager? = null
+    private var compactionFilter: AbstractCompactionFilter<out AbstractSlice<*>>? = null
+    private var rowCache: Cache? = null
+    internal var configuredWalRecoveryFilter: WalRecoveryFilter? = null
+    internal var configuredSstPartitionerFactory: SstPartitionerFactory? = null
+    internal var configuredCompactionThreadLimiter: ConcurrentTaskLimiter? = null
 
     actual constructor() : this(requireNotNull(rocksdb_options_create()) { "Unable to allocate RocksDB options" })
+
+    internal fun copyNativeOptions(): Options {
+        checkOwningHandle()
+        configuredWalRecoveryFilter?.openHandle()
+        val copy = Options(copyOptionsHandle(native))
+        try {
+            copy.ownedComparator = retainComparator()
+            copy.env = env
+            copy.fifoCompactionOptions = fifoCompactionOptions
+            copy.universalCompactionOptions = universalCompactionOptions
+            copy.hasConfiguredCompressionOptions = hasConfiguredCompressionOptions
+            copy.hasConfiguredBottommostCompressionOptions = hasConfiguredBottommostCompressionOptions
+            copy.tableFormatConfig = tableFormatConfig
+            copy.sstFileManager = sstFileManager
+            copy.compactionFilter = compactionFilter
+            copy.rowCache = rowCache
+            copy.writeBufferManager = writeBufferManager
+            copy.configuredWalRecoveryFilter = configuredWalRecoveryFilter
+            copy.configuredSstPartitionerFactory = configuredSstPartitionerFactory
+            copy.configuredCompactionThreadLimiter = configuredCompactionThreadLimiter
+            statistics?.let {
+                it.retainClonedAttachment(native, copy.native)
+                copy.statistics = it
+            }
+            return copy
+        } catch (failure: Throwable) {
+            copy.close()
+            throw failure
+        }
+    }
 
     actual fun setMergeOperator(mergeOperator: MergeOperator): Options {
         checkOwningHandle()
@@ -289,7 +328,47 @@ actual class Options private constructor(val native: CPointer<rocksdb_options_t>
         checkOwningHandle()
         rowCache.checkOwningHandle()
         rocksdb.rocksdb_options_set_row_cache(native, rowCache.native)
+        this.rowCache = rowCache
         return this
+    }
+
+    actual fun rowCache(): Cache? {
+        checkOwningHandle()
+        return rowCache
+    }
+
+    actual fun sstPartitionerFactory(): SstPartitionerFactory? {
+        checkOwningHandle()
+        return configuredSstPartitionerFactory
+    }
+
+    actual fun compactionThreadLimiter(): ConcurrentTaskLimiter? {
+        checkOwningHandle()
+        return configuredCompactionThreadLimiter
+    }
+
+    actual fun setWalRecoveryMode(mode: WALRecoveryMode): Options {
+        checkOwningHandle()
+        rocksdb.rocksdb_options_set_wal_recovery_mode(native, mode.getValue().toInt())
+        return this
+    }
+
+    actual fun walRecoveryMode(): WALRecoveryMode {
+        checkOwningHandle()
+        return walRecoveryModeFromValue(rocksdb.rocksdb_options_get_wal_recovery_mode(native).toByte())
+    }
+
+    actual fun setCompactionFilter(compactionFilter: AbstractCompactionFilter<out AbstractSlice<*>>): Options {
+        checkOwningHandle()
+        compactionFilter.checkOwningHandle()
+        rocksdb.rocksdb_options_set_compaction_filter(native, compactionFilter.native)
+        this.compactionFilter = compactionFilter
+        return this
+    }
+
+    actual fun compactionFilter(): AbstractCompactionFilter<out AbstractSlice<*>>? {
+        checkOwningHandle()
+        return compactionFilter
     }
 
     override fun close() {
@@ -308,6 +387,11 @@ actual class Options private constructor(val native: CPointer<rocksdb_options_t>
             env = null
             tableFormatConfig = null
             sstFileManager = null
+            compactionFilter = null
+            rowCache = null
+            configuredWalRecoveryFilter = null
+            configuredSstPartitionerFactory = null
+            configuredCompactionThreadLimiter = null
             super.close()
         }
     }
@@ -328,6 +412,11 @@ actual class Options private constructor(val native: CPointer<rocksdb_options_t>
         return this
     }
 
+    actual fun tableFormatConfig(): TableFormatConfig? {
+        checkOwningHandle()
+        return tableFormatConfig
+    }
+
     actual fun setSstFileManager(sstFileManager: SstFileManager): Options {
         checkOwningHandle()
         sstFileManager.checkOwningHandle()
@@ -344,8 +433,11 @@ actual class Options private constructor(val native: CPointer<rocksdb_options_t>
         return this
     }
 
-    internal fun retainedNativeReferences(): List<Any> =
-        listOfNotNull(env, statistics, sstFileManager, writeBufferManager)
+    internal fun retainedNativeReferences(): List<Any> {
+        configuredWalRecoveryFilter?.openHandle()
+        compactionFilter.checkConfiguredCompactionFilter()
+        return listOfNotNull(env, statistics, sstFileManager, writeBufferManager, compactionFilter, configuredWalRecoveryFilter)
+    }
 
     actual fun setMaxOpenFiles(maxOpenFiles: Int): Options {
         checkOwningHandle()
@@ -516,6 +608,16 @@ actual class Options private constructor(val native: CPointer<rocksdb_options_t>
     actual fun useFixedLengthPrefixExtractor(n: Int): Options {
         checkOwningHandle()
         rocksdb_options_set_prefix_extractor(native, rocksdb_slicetransform_create_fixed_prefix(n.asSizeT()))
+        return this
+    }
+
+    actual fun useCappedPrefixExtractor(n: Int): Options {
+        checkOwningHandle()
+        require(n >= 0) { "Prefix length must not be negative" }
+        // The bundled C API has no dedicated factory for this built-in transform.
+        wrapWithErrorThrower { error ->
+            rocksdb_get_options_from_string(native, "prefix_extractor=capped:$n", native, error)
+        }
         return this
     }
 
@@ -1648,6 +1750,17 @@ actual class Options private constructor(val native: CPointer<rocksdb_options_t>
         checkOwningHandle()
         rocksdb_options_set_write_dbid_to_manifest(native, value.toUByte())
         return this
+    }
+
+    actual override fun setTrackOptionsFileNumberInManifest(track: Boolean): Options {
+        checkOwningHandle()
+        rocksdb.rocksdb_options_set_track_options_file_number_in_manifest(native, track.toUByte())
+        return this
+    }
+
+    actual override fun trackOptionsFileNumberInManifest(): Boolean {
+        checkOwningHandle()
+        return rocksdb.rocksdb_options_get_track_options_file_number_in_manifest(native).toBoolean()
     }
 
     actual fun writeDbidToManifest(): Boolean {

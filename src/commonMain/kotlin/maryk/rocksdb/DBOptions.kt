@@ -8,6 +8,9 @@ expect class DBOptions() : RocksObject, DBOptionsInterface<DBOptions> {
     /** Attach a shared row cache. Close databases and options before closing the cache. */
     fun setRowCache(rowCache: Cache): DBOptions
 
+    /** Attaches an SST file manager. Keep it open while databases use these options. */
+    fun setSstFileManager(sstFileManager: SstFileManager): DBOptions
+
     /**
      * If this value is set to true, then the database will be created
      * if it is missing during `RocksDB.open()`.
@@ -418,6 +421,8 @@ expect class DBOptions() : RocksObject, DBOptionsInterface<DBOptions> {
     fun persistStatsToDisk(): Boolean
     fun setWriteDbidToManifest(value: Boolean): DBOptions
     fun writeDbidToManifest(): Boolean
+    override fun setTrackOptionsFileNumberInManifest(track: Boolean): DBOptions
+    override fun trackOptionsFileNumberInManifest(): Boolean
     fun setLogReadaheadSize(value: Long): DBOptions
     fun logReadaheadSize(): Long
     fun setBestEffortsRecovery(value: Boolean): DBOptions

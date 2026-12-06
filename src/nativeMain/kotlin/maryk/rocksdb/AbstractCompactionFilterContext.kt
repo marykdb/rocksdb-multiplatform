@@ -116,11 +116,7 @@ actual abstract class AbstractCompactionFilter<T : AbstractSlice<*>> protected c
     }
 
     internal fun destroyNativeState() {
-        pinnedName.value?.let {
-            if (pinnedName.compareAndSet(it, null)) {
-                nativeHeap.free(it.rawValue)
-            }
-        }
+        pinnedName.getAndSet(null)?.let { nativeHeap.free(it.rawValue) }
     }
 }
 

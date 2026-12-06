@@ -9,6 +9,7 @@ import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.value
+import maryk.ByteBuffer
 import maryk.asSizeT
 import maryk.toByteArray
 import platform.posix.size_tVar
@@ -34,6 +35,8 @@ actual class SstFileReaderIterator internal constructor(
         }
     }
 
+    actual fun key(target: ByteBuffer): Int = copyEntry(target, ::rocksdb_iter_key)
+
     actual fun value(): ByteArray = memScoped {
         check(isValid()) { "Iterator is not valid." }
         val length = alloc<size_tVar>()
@@ -46,6 +49,8 @@ actual class SstFileReaderIterator internal constructor(
             }.toByteArray(length.value)
         }
     }
+
+    actual fun value(target: ByteBuffer): Int = copyEntry(target, ::rocksdb_iter_value)
 
     override fun close() {
         readerOwner?.closeIterator(this)

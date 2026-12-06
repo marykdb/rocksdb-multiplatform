@@ -1,5 +1,6 @@
 package maryk.rocksdb
 
+import maryk.rocksdb.util.IntComparator
 import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.*
 
@@ -89,6 +90,30 @@ class OptimisticTransactionDBTest {
                     OptimisticTransactionOptions().use { txnOptions ->
                         otdb.beginTransaction(writeOptions, txnOptions).use { txn ->
                             assertNotNull(txn, "Transaction with OptimisticTransactionOptions should be created successfully")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun indexedBatchUsesDatabaseComparator() {
+        val negative = byteArrayOf(-1, -1, -1, -1)
+        val positive = byteArrayOf(0, 0, 0, 1)
+        IntComparator(null).use { comparator ->
+            Options().setCreateIfMissing(true).setComparator(comparator).use { options ->
+                openOptimisticTransactionDB(options, createTestFolder()).use { db ->
+                    OptimisticTransactionOptions().useComparator(comparator).use { transactionOptions ->
+                        WriteOptions().use { write ->
+                            db.beginTransaction(write, transactionOptions).use { transaction ->
+                                transaction.put(positive, byteArrayOf(1))
+                                transaction.put(negative, byteArrayOf(2))
+                                transaction.getIterator().use { iterator ->
+                                    iterator.seekToFirst()
+                                    assertContentEquals(negative, iterator.key())
+                                }
+                            }
                         }
                     }
                 }

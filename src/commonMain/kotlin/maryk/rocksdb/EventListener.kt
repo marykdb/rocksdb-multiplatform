@@ -32,7 +32,7 @@ expect abstract class EventListener : RocksCallbackObject {
     open fun onTableFileCreationStartedEvent(info: TableFileCreationBriefInfo)
     open fun onTableFileCreatedEvent(info: TableFileCreationInfo)
     open fun onTableFileDeletedEvent(info: TableFileDeletionInfo)
-    /** Notification only: Java 11.8.1 cannot safely query the borrowed handle in this callback. */
+    /** Notification only. RocksJava cannot safely query the borrowed handle in this callback. */
     open fun onColumnFamilyHandleDeletionStartedEvent()
     open fun onFileReadFinishEvent(info: FileOperationInfo)
     open fun onFileWriteFinishEvent(info: FileOperationInfo)
@@ -48,7 +48,7 @@ expect abstract class EventListener : RocksCallbackObject {
 
     /**
      * Return false to prevent this automatic recovery attempt. Defaults to true.
-     * Only the four reasons represented by Java/JNI 11.8.1 are forwarded.
+     * Only the four reasons represented by RocksJava are forwarded.
      */
     open fun onErrorRecoveryBeginEvent(reason: BackgroundErrorReason, backgroundError: Status): Boolean
 }

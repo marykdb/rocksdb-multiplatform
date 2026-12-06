@@ -16,6 +16,11 @@ import rocksdb.rocksdb_memory_consumers_destroy
 actual fun Options.setWriteBufferManager(manager: WriteBufferManager): Options =
     attachWriteBufferManager(manager)
 
+actual fun Options.configuredWriteBufferManager(): WriteBufferManager? {
+    checkOwningHandle()
+    return writeBufferManager
+}
+
 actual fun DBOptions.setWriteBufferManager(manager: WriteBufferManager): DBOptions =
     attachWriteBufferManager(manager)
 

@@ -17,7 +17,7 @@ import rocksdb.rocksdb_externalfileingestioninfo_cf_name
 import rocksdb.rocksdb_externalfileingestioninfo_external_file_path
 import rocksdb.rocksdb_externalfileingestioninfo_global_seqno
 import rocksdb.rocksdb_externalfileingestioninfo_internal_file_path
-import rocksdb.rocksdb_externalfileingestioninfo_table_properties
+import rocksdb.rocksdb_externalfileingestioninfo_tableproperties
 
 actual class ExternalFileIngestionInfo internal constructor(
     private val columnFamilyNameValue: String,
@@ -47,7 +47,7 @@ actual class ExternalFileIngestionInfo internal constructor(
         },
         globalSequenceNumberValue = rocksdb_externalfileingestioninfo_global_seqno(native)
             .toCheckedLong("external-file ingestion global sequence number"),
-        tablePropertiesValue = rocksdb_externalfileingestioninfo_table_properties(native)?.let(::TableProperties),
+        tablePropertiesValue = rocksdb_externalfileingestioninfo_tableproperties(native)?.let(::TableProperties),
     )
 
     actual fun columnFamilyName(): String = columnFamilyNameValue

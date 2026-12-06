@@ -20,6 +20,8 @@ protected constructor(internal val native: CPointer<rocksdb_env_t>?)
         return this
     }
 
+    actual fun setBackgroundThreads(number: Int): Env = setBackgroundThreads(number, Priority.LOW)
+
     actual fun getThreadPoolQueueLen(priority: Priority): Int {
         checkOwningHandle()
         return rocksdb.rocksdb_env_get_thread_pool_queue_length_with_priority(native, priority.backgroundPoolValue())
@@ -52,7 +54,7 @@ protected constructor(internal val native: CPointer<rocksdb_env_t>?)
 }
 
 private fun Priority.backgroundPoolValue(): Int = when (this) {
-    Priority.BOTTOM, Priority.LOW, Priority.HIGH -> value.toInt()
+    Priority.BOTTOM, Priority.LOW, Priority.HIGH, Priority.READ -> value.toInt()
     Priority.USER, Priority.TOTAL -> throw IllegalArgumentException("$this is not a background thread pool")
 }
 

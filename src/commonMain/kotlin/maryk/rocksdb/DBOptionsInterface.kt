@@ -18,4 +18,8 @@ expect interface DBOptionsInterface<T : DBOptionsInterface<T>> {
      * Returns the environment configured on this options instance.
      */
     fun getEnv(): Env
+
+    /** Records the committed OPTIONS file number in the MANIFEST on writable opens. */
+    fun setTrackOptionsFileNumberInManifest(track: Boolean): T
+    fun trackOptionsFileNumberInManifest(): Boolean
 }

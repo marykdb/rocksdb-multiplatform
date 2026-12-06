@@ -11,4 +11,8 @@ expect class ImportColumnFamilyOptions() : RocksObject {
 
     /** Returns whether files will be moved rather than copied during import. */
     fun moveFiles(): Boolean
+
+    /** Reject SSTs older than the target column family's configured compaction age. */
+    fun setRejectTooOldFile(rejectTooOldFile: Boolean): ImportColumnFamilyOptions
+    fun rejectTooOldFile(): Boolean
 }

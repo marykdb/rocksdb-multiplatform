@@ -24,12 +24,14 @@ import kotlinx.cinterop.convert
 import kotlinx.cinterop.cstr
 import kotlinx.cinterop.get
 import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.plus
 import kotlinx.cinterop.pin
 import kotlinx.cinterop.readBytes
 import kotlinx.cinterop.set
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
+import maryk.ByteBuffer
 import maryk.asSizeT
 import maryk.asUInt64
 import maryk.byteArrayToCPointer
@@ -40,6 +42,7 @@ import maryk.toCheckedLong
 import maryk.toBoolean
 import maryk.toByteArray
 import maryk.toUByte
+import maryk.useOptionalPointer
 import maryk.usePointer
 import maryk.usePointers
 import maryk.wrapWithErrorThrower
@@ -54,10 +57,8 @@ import rocksdb.rocksdb_close
 import rocksdb.rocksdb_column_family_metadata_get_level_count
 import rocksdb.rocksdb_column_family_metadata_get_level_metadata
 import rocksdb.rocksdb_column_family_metadata_get_name_with_length as getColumnFamilyMetadataNameWithLength
-import rocksdb.rocksdb_compact_range
-import rocksdb.rocksdb_compact_range_cf
-import rocksdb.rocksdb_compact_range_cf_opt
-import rocksdb.rocksdb_create_column_family_with_import
+import rocksdb.rocksdb_compact_range_checked
+import rocksdb.rocksdb_create_column_family_with_import_and_length
 import rocksdb.rocksdb_create_column_family_with_import_list
 import rocksdb.rocksdb_create_column_family_with_length
 import rocksdb.rocksdb_create_iterator
@@ -109,6 +110,7 @@ import rocksdb.rocksdb_merge_cf
 import rocksdb.rocksdb_multi_get
 import rocksdb.rocksdb_multi_get_cf
 import rocksdb.rocksdb_property_int
+import rocksdb.rocksdb_property_int_aggregated
 import rocksdb.rocksdb_property_int_cf
 import rocksdb.rocksdb_put
 import rocksdb.rocksdb_put_cf
@@ -201,7 +203,7 @@ private fun checkPropertyName(property: String) {
 private fun unknownProperty(property: String) =
     RocksDBException(Status(StatusCode.NotFound, StatusSubCode.None, "Unknown RocksDB property: $property"))
 
-private inline fun <T> usePinnedKeys(
+internal inline fun <T> withPinnedReadKeys(
     keys: List<ByteArray>,
     emptyKeyPointer: CPointer<ByteVar>,
     pointers: CPointer<CPointerVar<ByteVar>>,
@@ -302,7 +304,7 @@ internal constructor(
     private val ownedComparators = databaseIdentity.ownedComparators.also { it.addAll(ownedComparators) }
     private val retainedReferences = retainedReferences.toMutableList()
     private val borrowedIterators = mutableSetOf<RocksIterator>()
-    private val borrowedTransactionLogIterators = mutableSetOf<TransactionLogIterator>()
+    private val borrowedTransactionLogIterators = mutableSetOf<WalIterator>()
     private val borrowedSnapshots = mutableSetOf<Snapshot>()
     private val checkpoints = mutableSetOf<Checkpoint>()
     private val columnFamilyHandles = mutableSetOf<ColumnFamilyHandle>()
@@ -336,18 +338,46 @@ internal constructor(
         memScoped {
             // Read into a native pinnable slice to avoid copying a potentially large value to Kotlin.
             val bytes = byteArrayToCPointer(key, offset, len)
-            wrapWithNullErrorThrower { error ->
-                val pinned = if (columnFamilyHandle == null) {
-                    rocksdb_get_pinned(native, readOptions.native, bytes, len.asSizeT(), error)
-                } else {
-                    rocksdb_get_pinned_cf(native, readOptions.native, columnFamilyHandle.native, bytes, len.asSizeT(), error)
-                }
-                pinned?.let {
-                    rocksdb_pinnableslice_destroy(it)
-                    true
-                }
-            } ?: false
+            readKeyExists(columnFamilyHandle, readOptions, bytes, len)
         }
+    }
+
+    internal fun exactKeyExistsWithBuffer(
+        columnFamily: ColumnFamilyHandle?, readOptions: ReadOptions?, key: ByteBuffer,
+    ): Boolean = withLifecycleLock {
+        val read = readOptions ?: defaultReadOptions
+        checkOpenForRead(read)
+        columnFamily?.let(::checkOpenColumnFamily)
+        readKeyExists(columnFamily, read, requireNotNull(key.pointer() + key.position), key.remaining())
+    }
+
+    internal fun keyMayExistWithBuffer(
+        columnFamily: ColumnFamilyHandle?, readOptions: ReadOptions?, key: ByteBuffer,
+    ): Boolean = withLifecycleLock {
+        val read = readOptions ?: defaultReadOptions
+        checkOpenForRead(read)
+        columnFamily?.let(::checkOpenColumnFamily)
+        val bytes = requireNotNull(key.pointer() + key.position)
+        val size = key.remaining().asSizeT()
+        if (columnFamily == null) {
+            rocksdb_key_may_exist(native, read.native, bytes, size, null, null, null, 0.asSizeT(), null)
+        } else {
+            rocksdb_key_may_exist_cf(native, read.native, columnFamily.native, bytes, size, null, null, null, 0.asSizeT(), null)
+        }.toBoolean()
+    }
+
+    private fun readKeyExists(
+        columnFamily: ColumnFamilyHandle?, readOptions: ReadOptions, bytes: CPointer<ByteVar>, len: Int,
+    ): Boolean {
+        val pinned = wrapWithNullErrorThrower { error ->
+            if (columnFamily == null) {
+                rocksdb_get_pinned(native, readOptions.native, bytes, len.asSizeT(), error)
+            } else {
+                rocksdb_get_pinned_cf(native, readOptions.native, columnFamily.native, bytes, len.asSizeT(), error)
+            }
+        } ?: return false
+        rocksdb_pinnableslice_destroy(pinned)
+        return true
     }
 
     actual fun singleDelete(key: ByteArray) = singleDelete(defaultWriteOptions, key)
@@ -431,6 +461,8 @@ internal constructor(
         }
     }
 
+    actual fun isClosed(): Boolean = !isOwningHandle()
+
     protected open fun closeBorrowedDatabasesAndTransactions() = Unit
 
     protected open fun closeNativeDatabase() {
@@ -450,7 +482,7 @@ internal constructor(
     private fun borrowIterator(iterator: RocksIterator): RocksIterator =
         iterator.also(borrowedIterators::add)
 
-    internal fun unregisterBorrowedTransactionLogIterator(iterator: TransactionLogIterator) {
+    internal fun unregisterBorrowedTransactionLogIterator(iterator: WalIterator) {
         withLifecycleLock { borrowedTransactionLogIterators.remove(iterator) }
     }
 
@@ -550,7 +582,7 @@ internal constructor(
         }
     }
 
-    private fun retainNativeReferences(references: List<Any>) {
+    internal fun retainNativeReferences(references: List<Any>) {
         retainedReferences.addAll(references)
     }
 
@@ -578,7 +610,7 @@ internal constructor(
         options: ColumnFamilyOptions, name: ByteArray, importOptions: ImportColumnFamilyOptions,
         metadata: ExportImportFilesMetaData, error: CValuesRef<CPointerVar<ByteVar>>
     ): CPointer<rocksdb_column_family_handle_t>? = memScoped {
-        rocksdb_create_column_family_with_import(
+        rocksdb_create_column_family_with_import_and_length(
             native, options.native, columnFamilyNameToCString(name), name.size.asSizeT(),
             importOptions.native, metadata.native, error
         )
@@ -648,7 +680,7 @@ internal constructor(
     actual fun createColumnFamily(columnFamilyDescriptor: ColumnFamilyDescriptor): ColumnFamilyHandle =
         withLifecycleLock {
             checkOwningHandle()
-            columnFamilyDescriptor.getOptions().checkOwningHandle()
+            columnFamilyDescriptor.getOptions().checkOpenForDescriptor()
             val handle = createColumnFamilyHandle { error ->
                 nativeCreateColumnFamily(columnFamilyDescriptor.getOptions(), columnFamilyDescriptor.getName(), error)
             }
@@ -671,7 +703,7 @@ internal constructor(
     ): ColumnFamilyHandle {
         return withLifecycleLock {
             checkOwningHandle()
-            columnFamilyDescriptor.getOptions().checkOwningHandle()
+            columnFamilyDescriptor.getOptions().checkOpenForDescriptor()
             importColumnFamilyOptions.checkOwningHandle()
             metadata.checkOwningHandle()
             val handle = createColumnFamilyHandle { error ->
@@ -700,7 +732,7 @@ internal constructor(
         return withLifecycleLock {
             require(metadata.isNotEmpty()) { "metadata must not be empty" }
             checkOwningHandle()
-            columnFamilyDescriptor.getOptions().checkOwningHandle()
+            columnFamilyDescriptor.getOptions().checkOpenForDescriptor()
             importColumnFamilyOptions.checkOwningHandle()
             metadata.forEach { it.checkOwningHandle() }
             val handle = createColumnFamilyHandle { error ->
@@ -727,7 +759,7 @@ internal constructor(
     ): List<ColumnFamilyHandle> {
         return withLifecycleLock {
             checkOwningHandle()
-            columnFamilyOptions.checkOwningHandle()
+            columnFamilyOptions.checkOpenForDescriptor()
             val createdHandles = mutableListOf<ColumnFamilyHandle>()
             try {
                 for (name in columnFamilyNames) {
@@ -755,7 +787,7 @@ internal constructor(
     actual fun createColumnFamilies(columnFamilyDescriptors: List<ColumnFamilyDescriptor>): List<ColumnFamilyHandle> {
         return withLifecycleLock {
             checkOwningHandle()
-            columnFamilyDescriptors.forEach { it.getOptions().checkOwningHandle() }
+            columnFamilyDescriptors.forEach { it.getOptions().checkOpenForDescriptor() }
             val createdHandles = mutableListOf<ColumnFamilyHandle>()
             try {
                 for (descriptor in columnFamilyDescriptors) {
@@ -1352,6 +1384,17 @@ internal constructor(
         }
     }
 
+    @Throws(RocksDBException::class)
+    actual fun getWithMetadata(opt: ReadOptions, key: ByteArray): GetWithMetadataResult =
+        readWithMetadata(null, opt, key)
+
+    @Throws(RocksDBException::class)
+    actual fun getWithMetadata(
+        columnFamilyHandle: ColumnFamilyHandle,
+        opt: ReadOptions,
+        key: ByteArray,
+    ): GetWithMetadataResult = readWithMetadata(columnFamilyHandle, opt, key)
+
     actual fun multiGetAsList(keys: List<ByteArray>): List<ByteArray?> =
         multiGetAsList(defaultReadOptions, keys)
 
@@ -1380,7 +1423,7 @@ internal constructor(
                     valueListSizes[index] = 0u
                 }
 
-                usePinnedKeys(keys, emptyKeyPointer, keyList, keyListSizes) {
+                withPinnedReadKeys(keys, emptyKeyPointer, keyList, keyListSizes) {
                     rocksdb_multi_get(
                         db = native,
                         options = opt.native,
@@ -1437,7 +1480,7 @@ internal constructor(
                     valueListSizes[index] = 0u
                 }
 
-                usePinnedKeys(keys, emptyKeyPointer, keyList, keyListSizes) {
+                withPinnedReadKeys(keys, emptyKeyPointer, keyList, keyListSizes) {
                     rocksdb_multi_get_cf(
                         db = native,
                         options = opt.native,
@@ -1908,6 +1951,18 @@ internal constructor(
         }
     }
 
+    actual fun getAggregatedLongProperty(property: String): Long {
+        checkOpenHandle()
+        checkPropertyName(property)
+        return memScoped {
+            val value = alloc<uint64_tVar>()
+            if (rocksdb_property_int_aggregated(native, property, value.ptr) != 0) {
+                throw unknownProperty(property)
+            }
+            value.value.toLong()
+        }
+    }
+
     actual fun resetStats() {
         checkOwningHandle()
         wrapWithErrorThrower { error ->
@@ -1915,95 +1970,65 @@ internal constructor(
         }
     }
 
-    actual fun compactRange() {
-        checkOwningHandle()
-        rocksdb_compact_range(
-            native,
-            null,
-            0u,
-            null,
-            0u,
-        )
-    }
+    actual fun compactRange() = compactRangeInternal(null, null, null, null)
 
-    actual fun compactRange(columnFamilyHandle: ColumnFamilyHandle) {
-        checkOwningHandle()
-        checkOpenColumnFamily(columnFamilyHandle)
-        rocksdb_compact_range_cf(
-            native,
-            columnFamilyHandle.native,
-            null,
-            0u,
-            null,
-            0u,
-        )
-    }
+    actual fun compactRange(columnFamilyHandle: ColumnFamilyHandle) =
+        compactRangeInternal(columnFamilyHandle, null, null, null)
 
-    actual fun compactRange(begin: ByteArray, end: ByteArray) {
-        checkOwningHandle()
-        usePointers(begin, end) { beginPointer, endPointer ->
-            rocksdb_compact_range(
-                native,
-                beginPointer,
-                begin.size.asSizeT(),
-                endPointer,
-                end.size.asSizeT(),
-            )
-        }
-    }
+    actual fun compactRange(begin: ByteArray, end: ByteArray) =
+        compactRangeInternal(null, begin, end, null)
 
     actual fun compactRange(
         columnFamilyHandle: ColumnFamilyHandle,
         begin: ByteArray,
         end: ByteArray
-    ) {
-        checkOwningHandle()
-        checkOpenColumnFamily(columnFamilyHandle)
-        usePointers(begin, end) { beginPointer, endPointer ->
-            rocksdb_compact_range_cf(
-                native,
-                columnFamilyHandle.native,
-                beginPointer,
-                begin.size.asSizeT(),
-                endPointer,
-                end.size.asSizeT(),
-            )
-        }
-    }
+    ) = compactRangeInternal(columnFamilyHandle, begin, end, null)
 
     actual fun compactRange(
-        columnFamilyHandle: ColumnFamilyHandle,
-        begin: ByteArray,
-        end: ByteArray,
+        columnFamilyHandle: ColumnFamilyHandle?,
+        begin: ByteArray?,
+        end: ByteArray?,
         compactRangeOptions: CompactRangeOptions
+    ) = compactRangeInternal(columnFamilyHandle, begin, end, compactRangeOptions)
+
+    private fun compactRangeInternal(
+        columnFamilyHandle: ColumnFamilyHandle?,
+        begin: ByteArray?,
+        end: ByteArray?,
+        options: CompactRangeOptions?
     ) {
         checkOwningHandle()
-        checkOpenColumnFamily(columnFamilyHandle)
-        compactRangeOptions.checkOwningHandle()
-        usePointers(begin, end) { beginPointer, endPointer ->
-            rocksdb_compact_range_cf_opt(
-                native,
-                columnFamilyHandle.native,
-                compactRangeOptions.native,
-                beginPointer,
-                begin.size.asSizeT(),
-                endPointer,
-                end.size.asSizeT(),
-            )
+        columnFamilyHandle?.let(::checkOpenColumnFamily)
+        options?.checkOwningHandle()
+        begin.useOptionalPointer { beginPointer ->
+            end.useOptionalPointer { endPointer ->
+                wrapWithErrorThrower { error ->
+                    rocksdb_compact_range_checked(
+                        native,
+                        columnFamilyHandle?.native,
+                        options?.native,
+                        beginPointer,
+                        (begin?.size ?: 0).asSizeT(),
+                        endPointer,
+                        (end?.size ?: 0).asSizeT(),
+                        error,
+                    )
+                }
+            }
         }
     }
 
     actual fun pauseBackgroundWork() {
         checkOwningHandle()
         wrapWithErrorThrower { error ->
-            rocksdb.rocksdb_pause_background_work(native)
+            rocksdb.rocksdb_pause_background_work(native, error)
         }
     }
 
     actual fun continueBackgroundWork() {
         checkOwningHandle()
         wrapWithErrorThrower { error ->
-            rocksdb.rocksdb_continue_background_work(native)
+            rocksdb.rocksdb_continue_background_work(native, error)
         }
     }
 
@@ -2077,12 +2102,16 @@ internal constructor(
         require(perfLevel != PerfLevel.UNINITIALIZED && perfLevel != PerfLevel.OUT_OF_BOUNDS) {
             "$perfLevel is not a valid performance level"
         }
-        rocksdb_set_perf_level(perfLevel.value.toInt())
+        rocksdb_set_perf_level(perfLevel.nativeValue)
     }
 
-    actual fun getPerfLevel(): PerfLevel = perfLevelFromValue(rocksdb.rocksdb_get_perf_level().toByte())
+    actual fun getPerfLevel(): PerfLevel = perfLevelFromNativeValue(rocksdb.rocksdb_get_perf_level())
 
     actual fun getPerfContext(): PerfContext = PerfContext()
+
+    actual fun getLiveFiles(): LiveFiles = getLiveFiles(flushMemtable = true)
+
+    actual fun getLiveFiles(flushMemtable: Boolean): LiveFiles = readLiveFiles(flushMemtable)
 
     actual fun getLiveFilesMetaData(): List<LiveFileMetaData> = memScoped {
         checkOwningHandle()

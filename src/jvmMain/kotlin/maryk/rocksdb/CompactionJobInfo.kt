@@ -7,10 +7,12 @@ actual class CompactionJobInfo internal constructor(
 ) {
     // The JNI object is borrowed for the callback, so copy every exposed field.
     private val columnFamilyNameValue = delegate.columnFamilyName().copyOf()
+    private val statusValue = delegate.status()
     private val baseInputLevelValue = delegate.baseInputLevel()
     private val outputLevelValue = delegate.outputLevel()
     private val inputFilesValue = delegate.inputFiles().toList()
     private val outputFilesValue = delegate.outputFiles().toList()
+    private val tablePropertiesValue = delegate.tableProperties().mapValues { TableProperties(it.value) }
     private val compactionReasonValue = delegate.compactionReason()
     private val threadIdValue = delegate.threadId()
     private val jobIdValue = delegate.jobId()
@@ -47,6 +49,8 @@ actual class CompactionJobInfo internal constructor(
 
     actual fun columnFamilyName(): ByteArray = columnFamilyNameValue.copyOf()
 
+    actual fun status(): Status = statusValue
+
     actual fun baseInputLevel(): Int = baseInputLevelValue
 
     actual fun outputLevel(): Int = outputLevelValue
@@ -54,6 +58,8 @@ actual class CompactionJobInfo internal constructor(
     actual fun inputFiles(): List<String> = inputFilesValue.toList()
 
     actual fun outputFiles(): List<String> = outputFilesValue.toList()
+
+    actual fun tableProperties(): Map<String, TableProperties> = tablePropertiesValue.toMap()
 
     actual fun elapsedMicros(): Long = stats.elapsedMicros()
 

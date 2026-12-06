@@ -4,6 +4,7 @@ package maryk.rocksdb
 
 import cnames.structs.rocksdb_iterator_t
 import kotlinx.cinterop.*
+import maryk.ByteBuffer
 import maryk.asSizeT
 import maryk.toByteArray
 import platform.posix.size_tVar
@@ -53,6 +54,13 @@ actual class RocksIterator internal constructor(
         }
     }
 
+    actual fun key(target: ByteArray): Int = key(target, 0, target.size)
+
+    actual fun key(target: ByteArray, offset: Int, len: Int): Int =
+        copyEntry(target, offset, len, ::rocksdb_iter_key)
+
+    actual fun key(target: ByteBuffer): Int = copyEntry(target, ::rocksdb_iter_key)
+
     actual fun value(): ByteArray = memScoped {
         check(isValid()) { "Iterator is not valid." }
         val length = alloc<size_tVar>()
@@ -65,6 +73,13 @@ actual class RocksIterator internal constructor(
             }.toByteArray(length.value)
         }
     }
+
+    actual fun value(target: ByteArray): Int = value(target, 0, target.size)
+
+    actual fun value(target: ByteArray, offset: Int, len: Int): Int =
+        copyEntry(target, offset, len, ::rocksdb_iter_value)
+
+    actual fun value(target: ByteBuffer): Int = copyEntry(target, ::rocksdb_iter_value)
 
     override fun close() {
         val db = dbOwner

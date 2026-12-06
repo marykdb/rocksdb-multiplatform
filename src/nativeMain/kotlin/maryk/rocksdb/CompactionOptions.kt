@@ -3,7 +3,7 @@
 package maryk.rocksdb
 
 import cnames.structs.rocksdb_compactionoptions_fifo_t
-import cnames.structs.rocksdb_compactionoptions_t
+import cnames.structs.rocksdb_compaction_options_t
 import cnames.structs.rocksdb_compactionoptions_universal_t
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -13,20 +13,20 @@ import maryk.toCheckedInt
 import maryk.toCheckedLong
 import maryk.toBoolean
 import maryk.toUByte
-import rocksdb.rocksdb_compactionoptions_create
-import rocksdb.rocksdb_compactionoptions_destroy
+import rocksdb.rocksdb_compaction_options_create
+import rocksdb.rocksdb_compaction_options_destroy
 import rocksdb.rocksdb_compactionoptions_fifo_allow_compaction
 import rocksdb.rocksdb_compactionoptions_fifo_create
 import rocksdb.rocksdb_compactionoptions_fifo_destroy
 import rocksdb.rocksdb_compactionoptions_fifo_max_table_files_size
 import rocksdb.rocksdb_compactionoptions_fifo_set_allow_compaction
 import rocksdb.rocksdb_compactionoptions_fifo_set_max_table_files_size
-import rocksdb.rocksdb_compactionoptions_get_compression
-import rocksdb.rocksdb_compactionoptions_get_max_subcompactions
-import rocksdb.rocksdb_compactionoptions_get_output_file_size_limit
-import rocksdb.rocksdb_compactionoptions_set_compression
-import rocksdb.rocksdb_compactionoptions_set_max_subcompactions
-import rocksdb.rocksdb_compactionoptions_set_output_file_size_limit
+import rocksdb.rocksdb_compaction_options_get_compression
+import rocksdb.rocksdb_compaction_options_get_max_subcompactions
+import rocksdb.rocksdb_compaction_options_get_output_file_size_limit
+import rocksdb.rocksdb_compaction_options_set_compression
+import rocksdb.rocksdb_compaction_options_set_max_subcompactions
+import rocksdb.rocksdb_compaction_options_set_output_file_size_limit
 import rocksdb.rocksdb_compactionoptions_universal_create
 import rocksdb.rocksdb_compactionoptions_universal_destroy
 import rocksdb.rocksdb_compactionoptions_universal_max_merge_width
@@ -43,33 +43,33 @@ import rocksdb.rocksdb_compactionoptions_universal_stop_style
 import rocksdb.rocksdb_compactionoptions_universal_compression_size_percent
 
 actual class CompactionOptions internal constructor(
-    internal val native: CPointer<rocksdb_compactionoptions_t>
+    internal val native: CPointer<rocksdb_compaction_options_t>
 ) : RocksObject() {
     actual constructor() : this(
-        requireNotNull(rocksdb_compactionoptions_create()) {
+        requireNotNull(rocksdb_compaction_options_create()) {
             "Unable to allocate RocksDB compaction options"
         }
     )
 
     override fun close() {
         if (tryClose()) {
-            rocksdb_compactionoptions_destroy(native)
+            rocksdb_compaction_options_destroy(native)
             super.close()
         }
     }
 
     actual fun compression(): CompressionType =
-        checkOwningHandle().let { getCompressionType(rocksdb_compactionoptions_get_compression(native).toByte()) }
+        checkOwningHandle().let { getCompressionType(rocksdb_compaction_options_get_compression(native).toByte()) }
 
     actual fun setCompression(compression: CompressionType): CompactionOptions {
         checkOwningHandle()
-        rocksdb_compactionoptions_set_compression(native, compression.value.toInt())
+        rocksdb_compaction_options_set_compression(native, compression.value.toInt())
         return this
     }
 
     actual fun outputFileSizeLimit(): Long {
         checkOwningHandle()
-        val value = rocksdb_compactionoptions_get_output_file_size_limit(native)
+        val value = rocksdb_compaction_options_get_output_file_size_limit(native)
         return if (value == ULong.MAX_VALUE) {
             -1
         } else {
@@ -83,18 +83,18 @@ actual class CompactionOptions internal constructor(
             "output file size limit must be non-negative or -1 for unlimited: $limit"
         }
         val nativeLimit = if (limit == -1L) ULong.MAX_VALUE else limit.toULong()
-        rocksdb_compactionoptions_set_output_file_size_limit(native, nativeLimit)
+        rocksdb_compaction_options_set_output_file_size_limit(native, nativeLimit)
         return this
     }
 
     actual fun maxSubcompactions(): Int {
         checkOwningHandle()
-        return rocksdb_compactionoptions_get_max_subcompactions(native).toCheckedInt("compaction max subcompactions")
+        return rocksdb_compaction_options_get_max_subcompactions(native).toCheckedInt("compaction max subcompactions")
     }
 
     actual fun setMaxSubcompactions(count: Int): CompactionOptions {
         checkOwningHandle()
-        rocksdb_compactionoptions_set_max_subcompactions(native, count.asUInt32())
+        rocksdb_compaction_options_set_max_subcompactions(native, count.asUInt32())
         return this
     }
 }

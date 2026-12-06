@@ -32,6 +32,7 @@ import rocksdb.rocksdb_optionsutil_descriptor_options
 import rocksdb.rocksdb_optionsutil_descriptors_count
 import rocksdb.rocksdb_optionsutil_descriptors_destroy
 import rocksdb.rocksdb_optionsutil_get_latest_options_file_name
+import rocksdb.rocksdb_optionsutil_load_latest_options
 import rocksdb.rocksdb_optionsutil_load_options_from_file
 
 actual object OptionsUtil {
@@ -44,7 +45,9 @@ actual object OptionsUtil {
     ) {
         val env = configOptions.hostOptionsEnvironment()
         val filename = getLatestOptionsFileName(dbPath, env)
-        loadOptionsFromFile(configOptions, "$dbPath/$filename", dbOptions, columnFamilyDescriptors)
+        val selected = latestColumnFamilyNames(configOptions, dbPath)
+        verifyLatestOptionsFile(filename, getLatestOptionsFileName(dbPath, env), dbPath)
+        loadInspectedOptions(configOptions, "$dbPath/$filename", dbOptions, columnFamilyDescriptors, selected)
     }
 
     @Throws(RocksDBException::class)
@@ -54,8 +57,16 @@ actual object OptionsUtil {
         env: Env,
         configureColumnFamily: (ColumnFamilyDescriptor) -> Unit,
     ): LoadedOptions {
-        val filename = getLatestOptionsFileName(dbPath, env)
-        return loadOptionsFromFile(configOptions, "$dbPath/$filename", configureColumnFamily)
+        env.checkOwningHandle()
+        configOptions.checkedOptionsEnvironment()
+        val path = dbPath.checkedNativePath()
+        return loadOwnedOptions(configureColumnFamily) { options, descriptors ->
+            loadDescriptors(options, descriptors, inputStringsEscaped = configOptions.inputStringsEscaped) { loaded ->
+                Unit.wrapWithNullErrorThrower { error ->
+                    rocksdb_optionsutil_load_latest_options(configOptions.native, path, loaded, error)
+                }
+            }
+        }
     }
 
     @Throws(RocksDBException::class)
@@ -64,13 +75,33 @@ actual object OptionsUtil {
         optionsFilePath: String,
         dbOptions: DBOptions,
         columnFamilyDescriptors: MutableList<ColumnFamilyDescriptor>,
+    ) = loadInspectedOptions(configOptions, optionsFilePath, dbOptions, columnFamilyDescriptors)
+
+    private fun loadInspectedOptions(
+        configOptions: ConfigOptions,
+        optionsFilePath: String,
+        dbOptions: DBOptions,
+        columnFamilyDescriptors: MutableList<ColumnFamilyDescriptor>,
+        selectedFamilyNames: Set<String>? = null,
     ) {
         configOptions.hostOptionsEnvironment()
         val path = optionsFilePath.checkedNativePath()
         val bytes = readStoredOptionsBytes(path)
         val stored = parseStoredColumnFamilyOptions(bytes, path)
         withOptionsSnapshot(path, bytes) { snapshot ->
-            loadFile(configOptions, snapshot, dbOptions, columnFamilyDescriptors, stored)
+            loadFile(configOptions, snapshot, dbOptions, columnFamilyDescriptors, stored, selectedFamilyNames)
+        }
+    }
+
+    private fun latestColumnFamilyNames(config: ConfigOptions, dbPath: String): Set<String> {
+        val bundle = Unit.wrapWithNullErrorThrower { error ->
+            rocksdb_optionsutil_load_latest_options(config.native, dbPath.checkedNativePath(), null, error)
+        } ?: throw RocksDBException("RocksDB returned no latest OPTIONS in '$dbPath'.")
+        try {
+            val count = sizeTToInt(rocksdb_optionsutil_descriptors_count(bundle), "column family descriptor count")
+            return (0 until count).map { descriptorName(bundle, it).toHexString() }.toSet()
+        } finally {
+            rocksdb_optionsutil_descriptors_destroy(bundle)
         }
     }
 
@@ -93,9 +124,10 @@ actual object OptionsUtil {
         dbOptions: DBOptions,
         columnFamilyDescriptors: MutableList<ColumnFamilyDescriptor>,
         stored: List<StoredColumnFamilyOptions>? = null,
+        selectedFamilyNames: Set<String>? = null,
     ) {
         loadDescriptors(
-            dbOptions, columnFamilyDescriptors, stored, configOptions.inputStringsEscaped,
+            dbOptions, columnFamilyDescriptors, stored, configOptions.inputStringsEscaped, selectedFamilyNames,
         ) { loaded ->
             Unit.wrapWithNullErrorThrower { error ->
                 rocksdb_optionsutil_load_options_from_file(configOptions.native, path, loaded, error)
@@ -108,6 +140,7 @@ actual object OptionsUtil {
         columnFamilyDescriptors: MutableList<ColumnFamilyDescriptor>,
         stored: List<StoredColumnFamilyOptions>? = null,
         inputStringsEscaped: Boolean,
+        selectedFamilyNames: Set<String>? = null,
         load: (CPointer<rocksdb_options_t>) -> CPointer<rocksdb_loaded_cf_options_t>?,
     ) {
         dbOptions.checkOwningHandle()
@@ -123,12 +156,18 @@ actual object OptionsUtil {
                     throw RocksDBException("Stored and loaded column-family counts differ.")
                 }
                 for (index in 0 until count) {
-                    descriptors += copyDescriptor(bundle, index, stored?.get(index), inputStringsEscaped)
+                    val name = descriptorName(bundle, index)
+                    if (selectedFamilyNames == null || name.toHexString() in selectedFamilyNames) {
+                        descriptors += copyDescriptor(bundle, index, name, stored?.get(index), inputStringsEscaped)
+                    }
                 }
             } finally {
                 rocksdb_optionsutil_descriptors_destroy(bundle)
             }
 
+            if (selectedFamilyNames != null) {
+                verifyLatestOptionsFamilies(selectedFamilyNames, descriptors.map { it.getName().toHexString() }, "latest OPTIONS")
+            }
             for (descriptor in descriptors) {
                 check(columnFamilyDescriptors.add(descriptor)) { "The output list rejected a column-family descriptor." }
             }
@@ -180,22 +219,26 @@ actual object OptionsUtil {
             }
         }
 
+    private fun descriptorName(bundle: CPointer<rocksdb_loaded_cf_options_t>, index: Int): ByteArray = memScoped {
+        val length = alloc<size_tVar>()
+        requireNotNull(rocksdb_optionsutil_descriptor_name(bundle, index.asSizeT(), length.ptr)) {
+            "RocksDB returned null column-family descriptor name at index $index."
+        }.readBytes(sizeTToInt(length.value, "column family name"))
+    }
+
     private fun copyDescriptor(
         bundle: CPointer<rocksdb_loaded_cf_options_t>,
         index: Int,
+        name: ByteArray,
         stored: StoredColumnFamilyOptions?,
         inputStringsEscaped: Boolean,
-    ): ColumnFamilyDescriptor = memScoped {
-        val length = alloc<size_tVar>()
-        val name = requireNotNull(rocksdb_optionsutil_descriptor_name(bundle, index.asSizeT(), length.ptr)) {
-            "RocksDB returned null column-family descriptor name at index $index."
-        }.readBytes(sizeTToInt(length.value, "column family name"))
+    ): ColumnFamilyDescriptor {
         val options = requireNotNull(rocksdb_optionsutil_descriptor_options(bundle, index.asSizeT()))
         val copied = ColumnFamilyOptions.wrap(
             requireNotNull(rocksdb_options_create_copy(options)) { "Unable to copy column-family options." },
             owning = true,
         )
-        try {
+        return try {
             val comparator = stored?.comparator?.let { value ->
                 if ('=' !in value) value
                 else value.serializedOptionProperties()?.takeIf { it.size == 1 }?.get("id") ?: value

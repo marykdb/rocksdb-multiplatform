@@ -2,7 +2,7 @@
 
 package maryk.rocksdb
 
-// Values match the C++ Histograms enum in RocksDB 11.8.1 statistics.h.
+// Values match the C++ Histograms enum in RocksDB 11.14.0 statistics.h.
 actual enum class HistogramType(
     internal val value: UInt
 ) {

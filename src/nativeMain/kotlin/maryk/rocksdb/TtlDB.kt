@@ -38,7 +38,7 @@ actual class TtlDB internal constructor(
         withLifecycleLock {
             memScoped {
                 checkOwningHandle()
-                columnFamilyDescriptor.getOptions().checkOwningHandle()
+                columnFamilyDescriptor.getOptions().checkOpenForDescriptor()
                 val handle = createColumnFamilyHandle { error ->
                     rocksdb_ttl_create_column_family(
                         nativeTtl,
@@ -53,6 +53,7 @@ actual class TtlDB internal constructor(
                     columnFamilyDescriptor.getOptions().retainComparator()?.let {
                         retainOwnedComparator(it)
                     }
+                    retainNativeReferences(columnFamilyDescriptor.getOptions().retainedNativeReferences())
                 } catch (throwable: Throwable) {
                     handle.close()
                     throw throwable
@@ -98,13 +99,13 @@ actual fun openTtlDB(
     }
     require(columnFamilyDescriptors.isNotEmpty()) { "columnFamilyDescriptors must not be empty" }
     options.checkOwningHandle()
-    columnFamilyDescriptors.forEach { it.getOptions().checkOwningHandle() }
+    columnFamilyDescriptors.forEach { it.getOptions().checkOpenForDescriptor() }
     val defaultFamilyName = defaultColumnFamily
     require(columnFamilyDescriptors.any { it.getName().contentEquals(defaultFamilyName) }) {
         "Default column family descriptor should always be included"
     }
     memScoped {
-        val retainedReferences = options.retainedNativeReferences() +
+        val retainedReferences = options.retainedNativeReferences(columnFamilyDescriptors) +
             columnFamilyDescriptors.flatMap { it.getOptions().retainedNativeReferences() }
         val count = columnFamilyDescriptors.size
         val optionsArray = allocArray<CPointerVar<rocksdb_options_t>>(count)

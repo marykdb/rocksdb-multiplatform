@@ -18,15 +18,15 @@ expect open class RocksDB : RocksObject {
 
     /**
      * Apply explicitly configured mutable options to the default column family.
-     * Runtime compression changes are not supported by RocksDB 11.8.1 JNI's
-     * mutable-enum serialization; configure compression when opening the DB.
+     * Configure compression when opening the DB. RocksJava's mutable-enum serialization
+     * does not support runtime compression changes.
      */
     fun setOptions(options: MutableColumnFamilyOptions)
 
     /** Apply explicitly configured mutable options to [columnFamilyHandle], or the default CF when null.
      * Unspecified options retain their current values. The caller retains [options].
-     * Runtime compression changes are not supported by RocksDB 11.8.1 JNI's
-     * mutable-enum serialization; configure compression when opening the DB.
+     * Configure compression when opening the DB. RocksJava's mutable-enum serialization
+     * does not support runtime compression changes.
      */
     fun setOptions(columnFamilyHandle: ColumnFamilyHandle?, options: MutableColumnFamilyOptions)
 
@@ -82,6 +82,9 @@ expect open class RocksDB : RocksObject {
      * See also {@link #close()}.
      */
     override fun close()
+
+    /** Reports whether this wrapper has given up ownership. Borrowed callback handles also report true. */
+    fun isClosed(): Boolean
 
     /**
      * Creates a new column family with the name columnFamilyName and
@@ -1106,6 +1109,18 @@ expect open class RocksDB : RocksObject {
      */
     fun multiGetAsList(keys: List<ByteArray>): List<ByteArray?>
 
+    /** Reads the default column family and returns the visible value with its metadata. */
+    @Throws(RocksDBException::class)
+    fun getWithMetadata(opt: ReadOptions, key: ByteArray): GetWithMetadataResult
+
+    /** Reads the specified column family and returns the visible value with its metadata. */
+    @Throws(RocksDBException::class)
+    fun getWithMetadata(
+        columnFamilyHandle: ColumnFamilyHandle,
+        opt: ReadOptions,
+        key: ByteArray,
+    ): GetWithMetadataResult
+
     /**
      * Returns a list of values for the given list of keys. List will contain
      * null for keys which could not be found.
@@ -1581,6 +1596,14 @@ expect open class RocksDB : RocksObject {
     ) : Long
 
     /**
+     * Reads an integer property across all column families using RocksDB's
+     * aggregation rules for [property]. Interpret the result as unsigned.
+     *
+     * @throws RocksDBException if the property is unavailable.
+     */
+    fun getAggregatedLongProperty(property: String): Long
+
+    /**
      * Reset internal stats for DB and all column families.
      *
      * Note this doesn't reset [Options.statistics] as it is not
@@ -1673,17 +1696,17 @@ expect open class RocksDB : RocksObject {
      * all data will have been pushed down to the last level containing
      * any data.
      *
-     * @param columnFamilyHandle [ColumnFamilyHandle] instance.
-     * @param begin start of key range (included in range)
-     * @param end end of key range (excluded from range)
+     * @param columnFamilyHandle column family, or null for the default family
+     * @param begin inclusive start, or null for an unbounded start
+     * @param end exclusive end, or null for an unbounded end
      * @param compactRangeOptions options for the compaction
      *
      * @throws RocksDBException thrown if an error occurs within the native
      * part of the library.
      */
     fun compactRange(
-        columnFamilyHandle: ColumnFamilyHandle,
-        begin: ByteArray, end: ByteArray,
+        columnFamilyHandle: ColumnFamilyHandle?,
+        begin: ByteArray?, end: ByteArray?,
         compactRangeOptions: CompactRangeOptions
     )
 
@@ -1810,6 +1833,17 @@ expect open class RocksDB : RocksObject {
      * Returns the perf context that exposes collected counters.
      */
     fun getPerfContext(): PerfContext
+
+    /** Captures the live file inventory after flushing all column families. */
+    fun getLiveFiles(): LiveFiles
+
+    /**
+     * Captures live file names and the valid MANIFEST length together. Set
+     * [flushMemtable] to flush all column families first. Use [getSortedWalFiles]
+     * for the WAL inventory. The result remains readable after database close,
+     * and RocksDB may delete obsolete files after the capture.
+     */
+    fun getLiveFiles(flushMemtable: Boolean): LiveFiles
 
     /**
      * Returns metadata for the SST files that are currently live.

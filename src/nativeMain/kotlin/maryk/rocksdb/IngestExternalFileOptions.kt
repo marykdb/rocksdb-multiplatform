@@ -2,7 +2,10 @@ package maryk.rocksdb
 
 import cnames.structs.rocksdb_ingestexternalfileoptions_t
 import kotlinx.cinterop.CPointer
+import maryk.toBoolean
 import maryk.toUByte
+import rocksdb.rocksdb_ingestexternalfileoptions_get_reject_too_old_file
+import rocksdb.rocksdb_ingestexternalfileoptions_set_reject_too_old_file
 import rocksdb.rocksdb_ingestexternalfileoptions_create
 import rocksdb.rocksdb_ingestexternalfileoptions_destroy
 import rocksdb.rocksdb_ingestexternalfileoptions_set_allow_blocking_flush
@@ -12,6 +15,18 @@ import rocksdb.rocksdb_ingestexternalfileoptions_set_move_files
 import rocksdb.rocksdb_ingestexternalfileoptions_set_snapshot_consistency
 
 actual class IngestExternalFileOptions actual constructor() : RocksObject() {
+    actual constructor(
+        moveFiles: Boolean,
+        snapshotConsistency: Boolean,
+        allowGlobalSeqNo: Boolean,
+        allowBlockingFlush: Boolean,
+    ) : this() {
+        setMoveFiles(moveFiles)
+        setSnapshotConsistency(snapshotConsistency)
+        setAllowGlobalSeqNo(allowGlobalSeqNo)
+        setAllowBlockingFlush(allowBlockingFlush)
+    }
+
     internal val native: CPointer<rocksdb_ingestexternalfileoptions_t> =
         requireNotNull(rocksdb_ingestexternalfileoptions_create()) {
             "Unable to allocate ingest external file options"
@@ -88,5 +103,16 @@ actual class IngestExternalFileOptions actual constructor() : RocksObject() {
     actual fun ingestBehind(): Boolean {
         checkOwningHandle()
         return ingestBehind
+    }
+
+    actual fun setRejectTooOldFile(rejectTooOldFile: Boolean): IngestExternalFileOptions {
+        checkOwningHandle()
+        rocksdb_ingestexternalfileoptions_set_reject_too_old_file(native, rejectTooOldFile.toUByte())
+        return this
+    }
+
+    actual fun rejectTooOldFile(): Boolean {
+        checkOwningHandle()
+        return rocksdb_ingestexternalfileoptions_get_reject_too_old_file(native).toBoolean()
     }
 }

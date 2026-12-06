@@ -49,7 +49,7 @@ actual class StatisticsCollector actual constructor(
             return
         }
         job.invokeOnCompletion {
-            jobRef.compareAndSet(job, null)
+            val _ = jobRef.compareAndSet(job, null)
         }
         job.start()
     }
