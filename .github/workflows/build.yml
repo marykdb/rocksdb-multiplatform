@@ -16,15 +16,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-latest
+          - os: xcode-27
             display-name: macOS Arm & Simulators
             gradle-tasks: allMetadataJar macosArm64Test iosSimulatorArm64Test tvosSimulatorArm64Test watchosSimulatorArm64Test
-          - os: macos-latest
+          - os: xcode-27
             display-name: Apple Device Link Checks
             gradle-tasks: linkDebugTestIosArm64 linkDebugTestTvosArm64 linkDebugTestWatchosArm64 linkDebugTestWatchosDeviceArm64
-          - os: macos-26-intel
-            display-name: macOS Intel
-            gradle-tasks: macosX64Test
           - os: ubuntu-latest
             display-name: Linux targets
             gradle-tasks: linuxX64Test jvmTest
@@ -41,22 +38,22 @@ jobs:
         shell: bash
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Setup Java
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: 21
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v6.4.1
 
       - name: Run ${{ matrix.display-name }} tests
         run: ./gradlew --stacktrace --info ${{ matrix.gradle-tasks }}
 
       - name: Verify comparator compatibility between JVM and Native
-        if: matrix.os == 'macos-latest' && contains(matrix.gradle-tasks, 'macosArm64Test')
+        if: contains(matrix.gradle-tasks, 'macosArm64Test')
         run: sh test/test-comparator-compatibility.sh macosArm64Test --stacktrace
 
   linux-arm64-build:
@@ -64,22 +61,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Setup Java
-        uses: actions/setup-java@v6
+        uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
           java-version: 21
 
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@v6.4.1
 
       - name: Cross-link the Linux ARM64 test executable
         run: ./gradlew --stacktrace linkDebugTestLinuxArm64
 
       - name: Upload the test executable
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: linux-arm64-test
           path: build/bin/linuxArm64/debugTest/test.kexe
@@ -91,10 +88,10 @@ jobs:
     runs-on: ubuntu-24.04-arm
     steps:
       - name: Checkout the test runner
-        uses: actions/checkout@v7
+        uses: actions/checkout@v7.0.1
 
       - name: Download the test executable
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@v8.0.2
         with:
           name: linux-arm64-test
 

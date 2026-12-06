@@ -39,7 +39,7 @@ import org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable
 import org.jetbrains.kotlin.gradle.targets.jvm.KotlinJvmTarget
 
 plugins {
-    id("org.jetbrains.kotlin.multiplatform") version "2.4.21"
+    id("org.jetbrains.kotlin.multiplatform") version "2.5.0"
     id("com.android.kotlin.multiplatform.library") version "9.5.3"
     id("com.vanniktech.maven.publish") version "0.37.0"
 }
@@ -59,7 +59,7 @@ version = "11.14.0-SNAPSHOT"
 val rocksDBJVMVersion = "11.14.0"
 val rocksDBAndroidVersion = "11.14.0"
 
-val kotlinVersion = "2.4.21"
+val kotlinVersion = "2.5.0"
 val kotlinXAtomicfuVersion = "0.33.0"
 val kotlinXDateTimeVersion = "0.8.0"
 val kotlinXCoroutinesVersion = "1.11.0"
@@ -75,7 +75,6 @@ object RocksdbArtifacts {
         "iosArm64" to "rocksdb-ios-arm64.zip",
         "iosSimulatorArm64" to "rocksdb-ios-simulator-arm64.zip",
         "macosArm64" to "rocksdb-macos-arm64.zip",
-        "macosX64" to "rocksdb-macos-x86_64.zip",
         "linuxArm64" to "rocksdb-linux-arm64.zip",
         "linuxX64" to "rocksdb-linux-x86_64.zip",
         "mingwX64" to "rocksdb-mingw-x86_64.zip",
@@ -447,9 +446,12 @@ extensions.configure<KotlinMultiplatformExtension> {
     }
     android {
         namespace = "io.maryk.rocksdb"
-        compileSdk = 37
+        compileSdk = 36
         minSdk = 21
         enableCoreLibraryDesugaring = true
+        optimization {
+            consumerKeepRules.file("src/androidMain/consumer-rules.pro")
+        }
         withHostTestBuilder {}.configure {}
     }
 
@@ -461,8 +463,6 @@ extensions.configure<KotlinMultiplatformExtension> {
     iosArm64()
     iosSimulatorArm64()
 
-    @Suppress("DEPRECATION")
-    macosX64()
     macosArm64()
     linuxX64()
     linuxArm64()
@@ -500,8 +500,8 @@ extensions.configure<KotlinMultiplatformExtension> {
     sourceSets {
         configureEach {
             languageSettings.apply {
-                languageVersion = "2.4"
-                apiVersion = "2.4"
+                languageVersion = "2.5"
+                apiVersion = "2.5"
                 progressiveMode = true
             }
 
