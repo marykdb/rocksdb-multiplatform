@@ -169,10 +169,23 @@ class BackupEngineOptionsTest {
     @Test
     fun maxBackgroundOperationsRoundTrip() {
         val path = newBackupDir("maxBackground")
-        val value = Random.nextInt()
+        val value = Random.nextInt(1, 16)
         BackupEngineOptions(path).use { options ->
             options.setMaxBackgroundOperations(value)
+            assertFailsWith<IllegalArgumentException> { options.setMaxBackgroundOperations(0) }
+            assertFailsWith<IllegalArgumentException> { options.setMaxBackgroundOperations(-1) }
             assertEquals(value, options.maxBackgroundOperations())
+        }
+    }
+
+    @Test
+    fun signedIoLimitsHaveTheSameMeaningOnAllPlatforms() {
+        val path = newBackupDir("signedIoLimits")
+        BackupEngineOptions(path).use { options ->
+            options.setBackupRateLimit(-1).setRestoreRateLimit(-1)
+            assertEquals(0L, options.backupRateLimit())
+            assertEquals(0L, options.restoreRateLimit())
+            assertFailsWith<IllegalArgumentException> { options.setCallbackTriggerIntervalSize(-1) }
         }
     }
 

@@ -15,7 +15,7 @@ expect class BackupEngineOptions
      *
      * @param path Where to keep the backup files. Has to be different than db
      * name. Best to set this to `db name_ + "/backups"`
-     * @throws IllegalArgumentException if illegal path is used.
+     * @throws IllegalArgumentException if the backup path is empty or unavailable.
      */
     (path: String)
 : RocksObject {
@@ -96,7 +96,7 @@ expect class BackupEngineOptions
     /** Returns true if file sharing is keyed by checksum metadata. */
     fun shareFilesWithChecksum(): Boolean
 
-    /** Sets the number of background threads used for backup/restore. */
+    /** Sets the positive number of background threads used for backup/restore. */
     fun setMaxBackgroundOperations(maxBackgroundOperations: Int): BackupEngineOptions
 
     /** Returns the number of background threads used for backup/restore. */
@@ -110,4 +110,13 @@ expect class BackupEngineOptions
 
     /** Returns the current callback trigger interval size. */
     fun callbackTriggerIntervalSize(): Long
+}
+
+internal fun requireBackupWorkers(count: Int) {
+    require(count > 0) { "A backup engine needs at least one background worker." }
+}
+
+internal fun String.requireBackupDirectory(): String {
+    require(isNotEmpty()) { "Backup directory must not be empty" }
+    return this
 }

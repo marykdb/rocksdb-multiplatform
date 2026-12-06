@@ -4,6 +4,7 @@ import maryk.createFolder
 import maryk.rocksdb.util.createTestDBFolder
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class BackupEngineTest {
@@ -13,6 +14,44 @@ class BackupEngineTest {
         val folder = createTestFolder()
         createFolder(folder)
         return folder
+    }
+
+    @Test
+    fun rejectsClosedEnvironmentsAndOptionsBeforeOpening() {
+        val closedEnv = MemEnv(getDefaultEnv()).also { it.close() }
+        val closedOptions = BackupEngineOptions(createBackupFolder()).also { it.close() }
+        assertFailsWith<IllegalStateException> {
+            openBackupEngine(getDefaultEnv(), closedOptions).close()
+        }
+        BackupEngineOptions(createBackupFolder()).use { options ->
+            assertFailsWith<IllegalStateException> { openBackupEngine(closedEnv, options).close() }
+            assertFailsWith<IllegalStateException> { options.setBackupEnv(closedEnv) }
+            MemEnv(getDefaultEnv()).use { backupEnv ->
+                options.setBackupEnv(backupEnv)
+                backupEnv.close()
+                assertFailsWith<IllegalStateException> { openBackupEngine(getDefaultEnv(), options).close() }
+            }
+        }
+    }
+
+    @Test
+    fun acceptsTheEnvironmentBorrowedFromAnOpenDatabase() {
+        MemEnv(getDefaultEnv()).use { env ->
+            Options().setEnv(env).setCreateIfMissing(true).use { options ->
+                val path = "/" + createTestFolder()
+                openRocksDB(options, path).use { db ->
+                    val view = db.getEnv()
+                    assertTrue(OptionsUtil.getLatestOptionsFileName(path, view).startsWith("OPTIONS-"))
+                    db.put(byteArrayOf(1), byteArrayOf(2))
+                    BackupEngineOptions(createBackupFolder()).setBackupEnv(getDefaultEnv()).use { backups ->
+                        openBackupEngine(view, backups).use { engine ->
+                            engine.createNewBackup(db, true)
+                            assertEquals(1, engine.getBackupInfo().size)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     @Test
@@ -193,18 +232,15 @@ class BackupEngineTest {
                         //restore the backup
                         val backupInfo = verifyNumberOfValidBackups(be, 2)
                         // restore db from first backup
-                        be.restoreDbFromBackup(
-                            backupInfo[0].backupId(),
-                            testFolder,
-                            testFolder,
-                            RestoreOptions(false)
-                        )
+                        RestoreOptions(false).use { restoreOptions ->
+                            be.restoreDbFromBackup(backupInfo[0].backupId(), testFolder, testFolder, restoreOptions)
+                        }
                         // Open database again.
                         db = openRocksDB(
                             opt,
                             testFolder
                         )
-                        // Values must have suffix V2 because of restoring latest backup.
+                        // The first backup contains the V1 values.
                         assertTrue(db!!["key1".encodeToByteArray()]!!.decodeToString().endsWith("V1"))
                         assertTrue(db!!["key2".encodeToByteArray()]!!.decodeToString().endsWith("V1"))
                     }

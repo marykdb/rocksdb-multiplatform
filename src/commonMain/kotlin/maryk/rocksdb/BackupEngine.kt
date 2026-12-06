@@ -178,7 +178,8 @@ expect class BackupEngine : RocksObject, AutoCloseable {
 }
 
 /**
- * Opens a new Backup Engine
+ * Opens a new Backup Engine. Keep [env] and any backup environment configured
+ * on [options] open for the lifetime of the engine.
  *
  * @param env The environment that the backup engine should operate within
  * @param options Any options for the backup engine

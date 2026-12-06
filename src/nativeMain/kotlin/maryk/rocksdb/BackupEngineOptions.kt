@@ -42,8 +42,7 @@ actual constructor(path: String)
     private var restoreRateLimiterRef: RateLimiter? = null
 
     init {
-        require(path.isNotEmpty()) { "Backup directory must not be empty" }
-        path.checkedNativePath()
+        path.requireBackupDirectory().checkedNativePath()
         // Retain the previous trailing-slash normalization, but never turn a
         // filesystem root into an empty path or a drive-relative Windows path.
         val isRoot = path == "/" || (path.length == 3 && path[1] == ':' && path[2] == '/')
@@ -195,6 +194,7 @@ actual constructor(path: String)
         maxBackgroundOperations: Int,
     ): BackupEngineOptions {
         checkOwningHandle()
+        requireBackupWorkers(maxBackgroundOperations)
         rocksdb_backup_engine_options_set_max_background_operations(native, maxBackgroundOperations)
         return this
     }

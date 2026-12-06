@@ -72,7 +72,7 @@ internal constructor(
                 "Unable to allocate RocksDB backup creation options"
             }
             try {
-                rocksdb.rocksdb_create_backup_options_set_flush_before_backup(options, flushBeforeBackup)
+                rocksdb.rocksdb_create_backup_options_set_flush_before_backup(options, flushBeforeBackup.toUByte())
                 memScoped {
                     val backupId = alloc<UIntVar>()
                     val modified = metadata.encodeModifiedUtf8()
@@ -102,7 +102,7 @@ internal constructor(
                 for (i in 0 until count) {
                     memScoped {
                         val length = alloc<size_tVar>()
-                        val metadata = rocksdb.rocksdb_backup_engine_info_app_metadata_with_length(info, i, length.ptr)
+                        val metadata = rocksdb.rocksdb_backup_engine_info_app_metadata(info, i, length.ptr)
                             ?.readBytes(sizeTToInt(length.value, "backup metadata size"))
                             ?.decodeUtf8OrModifiedUtf8()
                         this@buildList += BackupInfo(
@@ -217,11 +217,13 @@ actual fun openBackupEngine(
 ) = Unit.wrapWithErrorThrower { error ->
     env.checkOwningHandle()
     options.checkOwningHandle()
+    val backupEnv = options.backupEnv()
+    backupEnv?.checkOwningHandle()
     BackupEngine(
         requireNotNull(rocksdb_backup_engine_open_opts(options.native, env.native, error)) {
             "RocksDB returned null backup engine without an error"
         },
         env,
-        options.backupEnv(),
+        backupEnv,
     )
 }
