@@ -9,37 +9,46 @@ Use a shared Kotlin API across JVM, Android, and Kotlin/Native targets.
 JVM and Android use the RocksDB Java API. Kotlin/Native uses prebuilt native binaries from
 [build-rocksdb](https://github.com/marykdb/build-rocksdb).
 
-## RocksDB API Support
+## API support
 
-The project supports the full RocksDB Java interfaces on the JVM and Android platforms.
-The common Kotlin API includes most common operations, but if you need additional features, you can request
-them by creating an issue or submitting a merge request.
+The common Kotlin API covers database operations, transactions, column families, configuration,
+and maintenance. JVM and Android applications can also use RocksJava APIs directly.
 
 ## Supported platforms
 
 - **JVM** - linux32, linux32-musl, linux64, linux64-musl, macOS, win64 (Same as RocksDBJava)
 - **Android** - arm64-v8a, armeabi-v7a, x86, x86_64 (Default Android native build targets)
 
-Kotlin Native:
-- **macOS**: macosArm64 & macosX64
+### Kotlin/Native targets
+
+- **macOS**: macosArm64 (Apple silicon)
 - **iOS**: iosArm64 & iosSimulatorArm64
 - **watchOS**: watchosArm64, watchosDeviceArm64 & watchosSimulatorArm64
 - **tvOS**: tvosArm64 & tvosSimulatorArm64
 - **Linux**: linuxX64 & linuxArm64
 - **Windows**: mingwX64
-- **Android**: androidNativeArm32, androidNativeArm64, androidNativeX86 & androidNativeX64
+- **Android**: androidNativeArm32, androidNativeArm64, androidNativeX86 & androidNativeX64 (deprecated by Kotlin)
+
+Intel Mac applications can use the JVM artifact.
 
 ## Gradle Dependency
 
-The dependency is published in Maven Central. Set `rocksdbVersion` to the version you want to use:
+The dependency is published in Maven Central. Set `rocksdbVersion` to the version you want to use.
 
 ```kotlin
 implementation("io.maryk.rocksdb:rocksdb-multiplatform:$rocksdbVersion")
 ```
 
+### Android
+
+The Android AAR requires compile SDK 36 or newer and core library desugaring.
+Enable `isCoreLibraryDesugaringEnabled` in `android.compileOptions` and add a
+`desugar_jdk_libs` dependency. The [Gradle build](build.gradle.kts) shows the version used by this project.
+
 ## Usage Example
 
-Here's an example of how to open a RocksDB database, write a key-value pair and retrieve the value by key:
+Use `use` to close the database handle when the block exits.
+
 ```kotlin
 openRocksDB("path_to_store_on_disk").use { db ->
     val key = "test".encodeToByteArray()
@@ -55,9 +64,12 @@ openRocksDB("path_to_store_on_disk").use { db ->
 
 - [API source](src/commonMain/kotlin/maryk/rocksdb)
 - [Configuration guide](docs/configuration.md) — filters, caches, merge operators, compression, and logging
+- [Data operations and recovery](docs/data-operations.md) — write batches, backups, and compatibility
 - [Tests and examples](src/commonTest/kotlin/maryk/rocksdb)
 
 ## Contributing
+
+Use the checked-in Gradle wrapper and the JDK and Xcode versions in the [CI workflow](.github/workflows/build.yml).
 
 Run a cross-linked Native test executable with `sh test/run-native-test.sh path/to/test.kexe`.
 The runner creates a fresh working directory under `${TMPDIR:-/tmp}`. For Linux containers,

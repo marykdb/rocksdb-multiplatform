@@ -38,8 +38,23 @@ open until all those databases and their options have closed.
 | Comparators on Native | Options and database/SST/index owners retain separate references. Reusing options preserves the comparator; the native callback is freed after the final owner closes. |
 | Merge operators on Native | Attaching an operator transfers ownership to RocksDB. Use a fresh operator instance for each options instance; do not reattach it to other options. |
 
+Use `ColumnFamilyOptions.setCompactionFilterFactory(...)` to create a filter for each compaction.
+Prefer a factory for frequently reopened databases using `RemoveEmptyValueCompactionFilter` or
+a filter with TTL. RocksDB can retain allocations when persisting `OPTIONS` for these direct filters.
+
 `BlockBasedTableConfig` is a configuration wrapper and does not need a `use` block. Its filters and
 caches have their own lifetimes, as shown below.
+
+## Copying and inspecting options
+
+Use `copyOptions()` for an independently owned options object, and keep caller-owned
+attachments open while the copy uses them. Use `ColumnFamilyHandle.readConfiguration()`
+for a detached snapshot of the live family name, compression, and level sizing. Apply supported
+level-sizing changes with `mutableLevelSizingOptionsBuilder(...)` and `RocksDB.setOptions(...)`.
+
+`OptionsUtil.loadLatestOptions(...)` uses RocksDB's current options selection. Load an explicit
+OPTIONS file to inspect a historical configuration. Supply the original comparator and merge
+callbacks when reopening a database that uses application-defined behavior.
 
 ## Block cache
 
@@ -88,6 +103,18 @@ BloomFilter(9.9).use { filter ->
 The same filter can be reused across options. Keep it open until those options and their databases
 have closed. Use `setFilterPolicy(null)` to disable filters for subsequently configured table factories;
 existing SST files keep their stored filters.
+
+## Capped prefixes and deletion-driven compaction
+
+Use `useCappedPrefixExtractor(n)` on `Options` or `ColumnFamilyOptions` when keys can
+be shorter than `n` bytes. A shorter key is its own prefix; the fixed-length
+extractor does not include those keys in its prefix domain.
+
+`Options.addCompactOnDeletionCollector(windowSize, deletionTrigger, deletionRatio)`
+adds RocksDB's built-in collector without replacing existing collectors. The
+collector may mark a newly written SST for later compaction based on a window of
+deletion records or the proportion of deletions in the file. The ratio is optional
+and defaults to zero (disabled). Configure it before opening the database.
 
 ## Built-in and legacy comparators
 
@@ -147,6 +174,8 @@ when running on another host.
   fixed OPTIONS generation and configure each column family's callbacks explicitly.
   The four-argument loaders fail when they cannot inspect the file. Set the same
   environment on the configuration used to load and on the options used to reopen.
+  Latest-options loading follows RocksDB's manifest selection for tracked databases.
+  Loading a specific OPTIONS file gives you the column families recorded in that file.
 
   ```kotlin
   ConfigOptions().setEnv(env).use { config ->
