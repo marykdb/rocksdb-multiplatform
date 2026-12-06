@@ -1,8 +1,12 @@
 package maryk.rocksdb
 
 import maryk.ByteBuffer
+import maryk.allocateDirectByteBuffer
 import maryk.assertContentEquals
+import maryk.limit
+import maryk.position
 import maryk.rocksdb.util.createTestDBFolder
+import maryk.wrapByteBuffer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -25,6 +29,101 @@ class WriteBatchTest {
     fun emptyWriteBatch() {
         WriteBatch().use { batch ->
             assertEquals(0, batch.count())
+        }
+    }
+
+    @Test
+    fun writesBufferWindowsToPlainAndIndexedBatches() {
+        val keyBytes = byteArrayOf(1, 0)
+        val deletedKey = byteArrayOf(2, 0)
+        val value = byteArrayOf(42)
+        openRocksDB(createTestFolder()).use { db ->
+            ColumnFamilyOptions().use { options ->
+                db.createColumnFamily(ColumnFamilyDescriptor(byteArrayOf(42), options)).use { columnFamily ->
+                    WriteOptions().use { writeOptions ->
+                        db.put(deletedKey, value)
+                        db.put(columnFamily, deletedKey, value)
+                        WriteBatch().use { batch ->
+                            addBufferMutations(batch, columnFamily)
+                            db.write(writeOptions, batch)
+                        }
+                        assertContentEquals(value, db[keyBytes])
+                        assertContentEquals(value, db.get(columnFamily, keyBytes))
+                        assertNull(db[deletedKey])
+                        assertNull(db.get(columnFamily, deletedKey))
+
+                        db.delete(keyBytes)
+                        db.delete(columnFamily, keyBytes)
+                        db.put(deletedKey, value)
+                        db.put(columnFamily, deletedKey, value)
+                        WriteBatchWithIndex(true).use { batch ->
+                            addBufferMutations(batch, columnFamily)
+                            ReadOptions().use { readOptions ->
+                                assertContentEquals(value, batch.getFromBatchAndDB(db, readOptions, keyBytes))
+                                assertContentEquals(value, batch.getFromBatchAndDB(db, columnFamily, readOptions, keyBytes))
+                            }
+                            db.writeIndexedBatch(writeOptions, batch)
+                        }
+                        assertContentEquals(value, db[keyBytes])
+                        assertContentEquals(value, db.get(columnFamily, keyBytes))
+                        assertNull(db[deletedKey])
+                        assertNull(db.get(columnFamily, deletedKey))
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun writesIndexedSingleDeleteToRegularDatabase() {
+        openRocksDB(createTestFolder()).use { db ->
+            val key = byteArrayOf(1)
+            db.put(key, byteArrayOf(2))
+            WriteOptions().use { options ->
+                WriteBatchWithIndex().use { batch ->
+                    batch.singleDelete(key)
+                    db.writeIndexedBatch(options, batch)
+                    assertEquals(1, batch.count())
+                }
+            }
+            assertNull(db[key])
+        }
+    }
+
+    private fun addBufferMutations(batch: WriteBatchInterface, columnFamily: ColumnFamilyHandle) {
+        wrapByteBuffer(byteArrayOf(99, 1, 0, 99)) { key ->
+            key.position(1)
+            key.limit(3)
+            allocateDirectByteBuffer(3) { value ->
+                value.put(byteArrayOf(99, 42, 99))
+                value.position(1)
+                value.limit(2)
+                batch.setMaxBytes(1)
+                assertFailsWith<RocksDBException> { batch.putFromBuffers(key, value) }
+                assertFailsWith<RocksDBException> { batch.deleteFromBuffer(columnFamily, key) }
+                assertEquals(0, batch.count())
+                assertEquals(1, key.position())
+                assertEquals(1, value.position())
+                batch.setMaxBytes(0)
+
+                key.put(1, 2)
+                batch.deleteFromBuffer(key)
+                assertEquals(3, key.position())
+                key.position(1)
+                batch.deleteFromBuffer(columnFamily, key)
+                assertEquals(3, key.position())
+                key.position(1)
+                key.put(1, 1)
+                batch.putFromBuffers(key, value)
+                assertEquals(3, key.position())
+                assertEquals(2, value.position())
+                key.position(1)
+                value.position(1)
+                batch.putFromBuffers(columnFamily, key, value)
+                assertEquals(3, key.position())
+                assertEquals(2, value.position())
+                assertEquals(4, batch.count())
+            }
         }
     }
 

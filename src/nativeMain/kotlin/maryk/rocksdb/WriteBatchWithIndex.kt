@@ -18,7 +18,16 @@ import maryk.usePointers
 import maryk.wrapWithErrorThrower
 import platform.posix.size_tVar
 import rocksdb.rocksdb_free
+import rocksdb.rocksdb_write_writebatch_wi
 import rocksdb.rocksdb_writebatch_wi_create
+
+actual fun RocksDB.writeIndexedBatch(writeOptions: WriteOptions, updates: WriteBatchWithIndex) = withLifecycleLock {
+    checkIndexedBatchWrite(writeOptions, updates)
+    wrapWithErrorThrower { error ->
+        // The transaction DB view points to TransactionDB, preserving its virtual Write.
+        rocksdb_write_writebatch_wi(native, writeOptions.native, updates.native, error)
+    }
+}
 
 actual class WriteBatchWithIndex(
     internal val native: CPointer<rocksdb_writebatch_wi_t>,

@@ -107,7 +107,10 @@ internal constructor(
 
     override fun nativeWrite(
         options: WriteOptions, updates: WriteBatch, error: CValuesRef<CPointerVar<ByteVar>>
-    ) = rocksdb.rocksdb_transactiondb_write(tnative, options.native, updates.native, error)
+    ) {
+        requireBatchWriteSupported(updates)
+        rocksdb.rocksdb_transactiondb_write(tnative, options.native, updates.native, error)
+    }
 
     override fun closeBorrowedDatabasesAndTransactions() {
         invalidateBorrowedTransactions()

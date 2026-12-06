@@ -20,6 +20,27 @@ class TransactionDBTest {
     }
 
     @Test
+    fun openRejectsClosedTransactionDatabaseOptions() {
+        val path = createTestFolder()
+        val transactions = TransactionDBOptions().also { it.close() }
+        Options().setCreateIfMissing(true).use { options ->
+            assertFailsWith<IllegalStateException> {
+                openTransactionDB(options, transactions, path).close()
+            }
+        }
+        DBOptions().setCreateIfMissing(true).use { options ->
+            ColumnFamilyOptions().use { familyOptions ->
+                val descriptors = listOf(ColumnFamilyDescriptor(defaultColumnFamily, familyOptions))
+                val handles = mutableListOf<ColumnFamilyHandle>()
+                assertFailsWith<IllegalStateException> {
+                    openTransactionDB(options, transactions, path, descriptors, handles).close()
+                }
+                assertTrue(handles.isEmpty())
+            }
+        }
+    }
+
+    @Test
     fun open_columnFamilies() {
         val tempFolder = createTestFolder()
         DBOptions().setCreateIfMissing(true).setCreateMissingColumnFamilies(true).use { dbOptions ->
@@ -255,6 +276,14 @@ class TransactionDBTest {
                             WriteBatch().use { batch ->
                                 batch.put(key, "batch".encodeToByteArray())
                                 assertTimesOut { transactionDb.write(writeOptions, batch) }
+                            }
+                            WriteBatchWithIndex().use { batch ->
+                                val value = "indexed".encodeToByteArray()
+                                batch.put(key, value)
+                                assertTimesOut { transactionDb.writeIndexedBatch(writeOptions, batch) }
+                                assertEquals(1, batch.count())
+                                transactionDb.writeIndexedBatch(writeOptions, batch)
+                                assertContentEquals(value, transactionDb.get(key))
                             }
                         }
                         handles.forEach { it.close() }

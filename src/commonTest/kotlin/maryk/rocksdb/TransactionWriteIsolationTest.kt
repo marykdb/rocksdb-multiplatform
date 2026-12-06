@@ -65,6 +65,85 @@ class TransactionWriteIsolationTest {
     }
 
     @Test
+    fun batchImportsAndReplayRejectDefaultAndNamedSingleDeletesBeforeAnyWrites() = withDatabase { db, cf ->
+        val transactionDb = db as TransactionDB
+        val key = byteArrayOf(1)
+        val otherKey = byteArrayOf(2)
+        val value = byteArrayOf(3)
+        db.put(key, value)
+        db.put(cf, key, value)
+        WriteOptions().use { write ->
+            ReadOptions().use { read ->
+                transactionDb.beginTransaction(write).use { transaction ->
+                    transaction.getForUpdate(read, key, true)
+                    transaction.getForUpdate(read, cf, key, true)
+                    for (family in listOf(null, cf)) {
+                        WriteBatch().use { batch ->
+                            batch.put(otherKey, value)
+                            if (family == null) batch.singleDelete(key) else batch.singleDelete(family, key)
+                            val handles = listOfNotNull(family)
+                            val envelope = db.exportPortableWriteBatch(batch, handles)
+                            assertFailsWith<IllegalArgumentException> {
+                                db.importWriteBatch(batch.data(), handles.associateBy { it.getID() }).close()
+                            }
+                            assertFailsWith<IllegalArgumentException> {
+                                db.importPortableWriteBatch(envelope, handles).close()
+                            }
+                            assertFailsWith<IllegalArgumentException> {
+                                db.replayPortableWriteBatch(envelope, write, handles)
+                            }
+                            assertContentEquals(value, db[key])
+                            assertContentEquals(value, db.get(cf, key))
+                            assertNull(db[otherKey])
+                        }
+                    }
+                    transaction.rollback()
+                }
+            }
+            WriteBatch().use { batch ->
+                batch.delete(key)
+                batch.delete(cf, key)
+                db.replayPortableWriteBatch(db.exportPortableWriteBatch(batch, listOf(cf)), write, listOf(cf))
+            }
+            assertNull(db[key])
+            assertNull(db.get(cf, key))
+        }
+    }
+
+    @Test
+    fun indexedBatchRejectsDefaultAndNamedSingleDeletesBeforeAnyWrites() = withDatabase { db, cf ->
+        val transactionDb = db as TransactionDB
+        val key = byteArrayOf(1)
+        val otherKey = byteArrayOf(2)
+        val value = byteArrayOf(3)
+        db.put(key, value)
+        db.put(cf, key, value)
+        WriteOptions().use { write ->
+            ReadOptions().use { read ->
+                transactionDb.beginTransaction(write).use { transaction ->
+                    transaction.getForUpdate(read, key, true)
+                    transaction.getForUpdate(read, cf, key, true)
+                    for (family in listOf(null, cf)) {
+                        WriteBatchWithIndex(true).use { batch ->
+                            batch.put(otherKey, value)
+                            if (family == null) batch.singleDelete(key) else batch.singleDelete(family, key)
+                            assertFailsWith<IllegalArgumentException> { db.writeIndexedBatch(write, batch) }
+                            assertEquals(2, batch.count())
+                            assertContentEquals(value, db[key])
+                            assertContentEquals(value, db.get(cf, key))
+                            assertNull(db[otherKey])
+                        }
+                    }
+                    transaction.getWriteBatch().use { batch ->
+                        assertFailsWith<IllegalStateException> { db.writeIndexedBatch(write, batch) }
+                    }
+                    transaction.rollback()
+                }
+            }
+        }
+    }
+
+    @Test
     fun getForUpdateHonorsSnapshotValidation() = withDatabase { db, cf ->
         val transactionDb = db as TransactionDB
         val key = "key".encodeToByteArray()

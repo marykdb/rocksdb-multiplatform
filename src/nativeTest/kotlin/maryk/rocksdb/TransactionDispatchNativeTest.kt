@@ -8,6 +8,28 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 
 class TransactionDispatchNativeTest {
+    @Test
+    fun plainBatchesRejectSingleDeletesBeforeAnyPessimisticWrite() =
+        withDatabase(TxnDBWritePolicy.WRITE_COMMITTED) { db, handles ->
+            val key = byteArrayOf(1)
+            val value = byteArrayOf(2)
+            val untouched = byteArrayOf(3)
+            WriteOptions().use { writes ->
+                db.put(key, value)
+                db.put(handles[1], key, value)
+                for (family in listOf(null, handles[1])) {
+                    WriteBatch().use { batch ->
+                        batch.put(untouched, value)
+                        if (family == null) batch.singleDelete(key) else batch.singleDelete(family, key)
+                        assertFailsWith<IllegalArgumentException> { db.write(writes, batch) }
+                    }
+                    assertNull(db[untouched])
+                    assertContentEquals(value, db[key])
+                    assertContentEquals(value, db.get(handles[1], key))
+                }
+            }
+        }
+
     private fun withDatabase(policy: TxnDBWritePolicy, block: (TransactionDB, List<ColumnFamilyHandle>) -> Unit) {
         DBOptions().setCreateIfMissing(true).setCreateMissingColumnFamilies(true).setAllow2pc(true).use { options ->
             ColumnFamilyOptions().use { cfOptions ->
