@@ -673,6 +673,21 @@ tasks.withType<Test>().configureEach {
     usesTestDatabase()
 }
 
+val jvmTestTask = tasks.named<Test>("jvmTest")
+
+tasks.register<Exec>("jvmStorageRecoveryTest") {
+    group = "verification"
+    description = "Check a released database and recover from abrupt JVM process exit."
+    dependsOn("jvmTestClasses")
+    doFirst {
+        val test = jvmTestTask.get()
+        commandLine(
+            test.javaLauncher.get().executablePath.asFile.absolutePath,
+            "test/StorageRecoveryRunner.java", "jvm", test.classpath.asPath,
+        )
+    }
+}
+
 extensions.configure<KotlinMultiplatformExtension> {
     targets.withType<KotlinNativeTarget>().configureEach {
         binaries.withType<TestExecutable>().configureEach {

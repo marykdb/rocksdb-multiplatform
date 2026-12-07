@@ -19,12 +19,14 @@ jobs:
           - os: xcode-27
             display-name: macOS Arm & Simulators
             gradle-tasks: allMetadataJar macosArm64Test iosSimulatorArm64Test tvosSimulatorArm64Test watchosSimulatorArm64Test
+            storage-recovery-target: macosArm64
           - os: xcode-27
             display-name: Apple Device Link Checks
             gradle-tasks: linkDebugTestIosArm64 linkDebugTestTvosArm64 linkDebugTestWatchosArm64 linkDebugTestWatchosDeviceArm64
           - os: ubuntu-latest
             display-name: Linux targets
-            gradle-tasks: linuxX64Test jvmTest
+            gradle-tasks: linuxX64Test jvmTest jvmStorageRecoveryTest
+            storage-recovery-target: linuxX64
           - os: ubuntu-latest
             display-name: Android Host & Native Link Checks
             gradle-tasks: testAndroidHostTest assembleAndroidMain linkDebugTestAndroidNativeArm32 linkDebugTestAndroidNativeArm64 linkDebugTestAndroidNativeX64 linkDebugTestAndroidNativeX86
@@ -55,6 +57,10 @@ jobs:
       - name: Verify comparator compatibility between JVM and Native
         if: contains(matrix.gradle-tasks, 'macosArm64Test')
         run: sh test/test-comparator-compatibility.sh macosArm64Test --stacktrace
+
+      - name: Verify upgrade and process-crash recovery on Native
+        if: matrix.storage-recovery-target
+        run: java test/StorageRecoveryRunner.java native "build/bin/${{ matrix.storage-recovery-target }}/debugTest/test.kexe"
 
   linux-arm64-build:
     name: Linux ARM64 Test Build
@@ -90,6 +96,12 @@ jobs:
       - name: Checkout the test runner
         uses: actions/checkout@v7.0.1
 
+      - name: Setup Java
+        uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+
       - name: Download the test executable
         uses: actions/download-artifact@v8.0.2
         with:
@@ -99,3 +111,6 @@ jobs:
         run: |
           chmod +x test.kexe
           sh test/run-native-test.sh ./test.kexe
+
+      - name: Verify upgrade and process-crash recovery on Linux ARM64
+        run: java test/StorageRecoveryRunner.java native ./test.kexe

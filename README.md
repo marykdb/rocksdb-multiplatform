@@ -75,6 +75,12 @@ Run a cross-linked Native test executable with `sh test/run-native-test.sh path/
 The runner creates a fresh working directory under `${TMPDIR:-/tmp}`. For Linux containers,
 keep that temporary directory on container-local storage so the test databases use the Linux filesystem.
 
+Run `./gradlew jvmStorageRecoveryTest` on macOS or Linux to verify a released database
+and backup and test recovery after killing a JVM writer. For macOS Native, run
+`./gradlew linkDebugTestMacosArm64` followed by
+`java test/StorageRecoveryRunner.java native build/bin/macosArm64/debugTest/test.kexe` from the repository root.
+The runner uses Java 21 and also accepts a Linux Native test executable.
+
 We welcome contributions to the project! If you find a bug or want to suggest a new feature, please submit an issue or
 submit a pull request.
 
