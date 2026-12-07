@@ -15,7 +15,7 @@ class DefaultEnvTest {
             defaultEnv.setBackgroundThreads(5, Priority.BOTTOM)
             assertEquals(5, defaultEnv.getBackgroundThreads(Priority.BOTTOM))
 
-            defaultEnv.setBackgroundThreads(5)
+            defaultEnv.setBackgroundThreads(5, Priority.LOW)
             assertEquals(5, defaultEnv.getBackgroundThreads(Priority.LOW))
 
             defaultEnv.setBackgroundThreads(5, Priority.HIGH)

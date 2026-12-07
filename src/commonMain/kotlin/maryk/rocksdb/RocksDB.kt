@@ -83,9 +83,6 @@ expect open class RocksDB : RocksObject {
      */
     override fun close()
 
-    /** Reports whether this wrapper has given up ownership. Borrowed callback handles also report true. */
-    fun isClosed(): Boolean
-
     /**
      * Creates a new column family with the name columnFamilyName and
      * allocates a ColumnFamilyHandle within an internal structure.

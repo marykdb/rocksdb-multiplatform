@@ -3,7 +3,7 @@
 package maryk.rocksdb
 
 /** RocksDB options exposed through the engine's property parser. */
-enum class RocksDBBooleanProperty(internal val isDatabaseOption: Boolean) {
+internal enum class RocksDBBooleanProperty(internal val isDatabaseOption: Boolean) {
     /** Controls whether the database writes a standalone IDENTITY file. */
     WRITE_IDENTITY_FILE(true),
 
@@ -33,4 +33,4 @@ enum class RocksDBBooleanProperty(internal val isDatabaseOption: Boolean) {
  * @throws RocksDBException if the engine rejects a property.
  */
 @Throws(RocksDBException::class)
-expect fun optionsFromBooleanProperties(properties: Map<RocksDBBooleanProperty, Boolean>): Options
+internal expect fun optionsFromBooleanProperties(properties: Map<RocksDBBooleanProperty, Boolean>): Options

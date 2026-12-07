@@ -26,13 +26,13 @@ expect fun RocksDB.effectiveColumnFamilyOptions(
 ): Map<String, String>
 
 /** Value shapes used by the portable effective-option snapshots. */
-enum class OptionValueType { BOOLEAN, INT, LONG, DOUBLE, STRING, INT_ARRAY }
+internal enum class OptionValueType { BOOLEAN, INT, LONG, DOUBLE, STRING, INT_ARRAY }
 
 /** Returns the option names and value shapes supported by [RocksDB.effectiveDBOptions]. */
-fun effectiveDBOptionTypes(): Map<String, OptionValueType> = dbOptionTypes.toMap()
+internal fun effectiveDBOptionTypes(): Map<String, OptionValueType> = dbOptionTypes.toMap()
 
 /** Returns the option names and value shapes supported by [RocksDB.effectiveColumnFamilyOptions]. */
-fun effectiveColumnFamilyOptionTypes(): Map<String, OptionValueType> = columnFamilyOptionTypes.toMap()
+internal fun effectiveColumnFamilyOptionTypes(): Map<String, OptionValueType> = columnFamilyOptionTypes.toMap()
 
 private val dbOptionTypes = mapOf(
     "max_background_jobs" to INT,

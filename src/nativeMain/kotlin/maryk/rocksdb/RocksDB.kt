@@ -461,8 +461,6 @@ internal constructor(
         }
     }
 
-    actual fun isClosed(): Boolean = !isOwningHandle()
-
     protected open fun closeBorrowedDatabasesAndTransactions() = Unit
 
     protected open fun closeNativeDatabase() {

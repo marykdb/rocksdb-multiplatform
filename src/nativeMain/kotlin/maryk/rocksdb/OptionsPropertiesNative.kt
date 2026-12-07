@@ -6,7 +6,7 @@ import maryk.wrapWithErrorThrower
 import rocksdb.rocksdb_get_options_from_string
 
 @Throws(RocksDBException::class)
-actual fun optionsFromBooleanProperties(properties: Map<RocksDBBooleanProperty, Boolean>): Options {
+internal actual fun optionsFromBooleanProperties(properties: Map<RocksDBBooleanProperty, Boolean>): Options {
     val options = Options()
     if (properties.isEmpty()) return options
 

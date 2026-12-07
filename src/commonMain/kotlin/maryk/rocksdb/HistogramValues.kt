@@ -1,7 +1,7 @@
 package maryk.rocksdb
 
 /** Creates a histogram value from application-provided measurements. */
-fun createHistogramData(
+internal fun createHistogramData(
     median: Double,
     percentile95: Double,
     percentile99: Double,

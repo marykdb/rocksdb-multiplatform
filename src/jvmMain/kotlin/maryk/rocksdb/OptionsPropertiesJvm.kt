@@ -5,7 +5,7 @@ package maryk.rocksdb
 import java.util.Properties
 
 @Throws(RocksDBException::class)
-actual fun optionsFromBooleanProperties(properties: Map<RocksDBBooleanProperty, Boolean>): Options {
+internal actual fun optionsFromBooleanProperties(properties: Map<RocksDBBooleanProperty, Boolean>): Options {
     if (properties.isEmpty()) return Options()
     loadRocksDBLibrary()
 

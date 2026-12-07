@@ -1,8 +1,6 @@
 package maryk.rocksdb
 
-import maryk.position
 import maryk.rocksdb.util.createTestDBFolder
-import maryk.wrapByteBuffer
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -41,7 +39,7 @@ class PortableDiagnosticsTest {
         }
         val db = openRocksDB(createTestDBFolder("db-lifecycle-query"))
         db.use {
-            assertFalse(it.isClosed())
+            assertTrue(it.isOwningHandle())
             val databaseTypes = effectiveDBOptionTypes()
             val familyTypes = effectiveColumnFamilyOptionTypes()
             assertEquals(OptionValueType.INT, databaseTypes["max_open_files"])
@@ -51,11 +49,11 @@ class PortableDiagnosticsTest {
             assertTrue(it.effectiveDBOptions().keys.all(databaseTypes::containsKey))
             assertTrue(it.effectiveColumnFamilyOptions().keys.all(familyTypes::containsKey))
         }
-        assertTrue(db.isClosed())
+        assertFalse(db.isOwningHandle())
     }
 
     @Test
-    fun multipartBatchesAndIndexedBufferSeeks() {
+    fun multipartBatchesAndIndexedSeeks() {
         assertFailsWith<IllegalArgumentException> { createWriteBatch(-1) }
         createWriteBatch(256).use { batch ->
             batch.putParts(arrayOf(byteArrayOf(1), byteArrayOf(0)), arrayOf(byteArrayOf(2)))
@@ -68,16 +66,11 @@ class PortableDiagnosticsTest {
             batch.putParts(arrayOf(byteArrayOf(1), byteArrayOf(0)), arrayOf(byteArrayOf(2)))
             batch.mergeParts(arrayOf(byteArrayOf(3)), arrayOf(byteArrayOf(4)))
             batch.newIterator().use { iterator ->
-                wrapByteBuffer(byteArrayOf(99, 2)) { input ->
-                    input.position(1)
-                    iterator.seekFromBuffer(input)
-                    assertEquals(2, input.position())
-                    iterator.entry().use { assertEquals(3.toByte(), it.getKey()[0]) }
-                    input.position(1)
-                    iterator.seekForPrevFromBuffer(input)
-                    assertEquals(2, input.position())
-                    iterator.entry().use { assertEquals(1.toByte(), it.getKey()[0]) }
-                }
+                val target = byteArrayOf(2)
+                iterator.seek(target)
+                iterator.entry().use { assertContentEquals(byteArrayOf(3), it.getKey().data().copyRemaining()) }
+                iterator.seekForPrev(target)
+                iterator.entry().use { assertContentEquals(byteArrayOf(1, 0), it.getKey().data().copyRemaining()) }
             }
         }
     }

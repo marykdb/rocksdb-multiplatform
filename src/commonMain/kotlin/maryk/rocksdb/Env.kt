@@ -24,9 +24,6 @@ expect abstract class Env : RocksObject {
      */
     fun setBackgroundThreads(number: Int, priority: Priority): Env
 
-    /** Sets the number of background workers in the [Priority.LOW] pool. */
-    fun setBackgroundThreads(number: Int): Env
-
     /**
      * Returns the length of the queue associated with the specified
      * thread pool.

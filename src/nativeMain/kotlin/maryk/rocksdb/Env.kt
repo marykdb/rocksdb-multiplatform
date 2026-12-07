@@ -20,8 +20,6 @@ protected constructor(internal val native: CPointer<rocksdb_env_t>?)
         return this
     }
 
-    actual fun setBackgroundThreads(number: Int): Env = setBackgroundThreads(number, Priority.LOW)
-
     actual fun getThreadPoolQueueLen(priority: Priority): Int {
         checkOwningHandle()
         return rocksdb.rocksdb_env_get_thread_pool_queue_length_with_priority(native, priority.backgroundPoolValue())
