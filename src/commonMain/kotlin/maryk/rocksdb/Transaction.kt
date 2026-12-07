@@ -226,13 +226,6 @@ expect class Transaction : RocksObject {
         key: ByteArray
     ): ByteArray?
 
-    /** Reads one key from the given column family, including this transaction's pending changes. */
-    fun get(
-        columnFamilyHandle: ColumnFamilyHandle,
-        readOptions: ReadOptions,
-        key: ByteArray
-    ): ByteArray?
-
     /**
      * This function is similar to
      * [`RocksDB.get(ReadOptions, ByteArray)`](#RocksDB.get) except it will
@@ -368,18 +361,6 @@ expect class Transaction : RocksObject {
         key: ByteBuffer,
         value: ByteBuffer
     ): GetStatus
-
-    /** Read values in key order. Missing keys return null. */
-    @Throws(RocksDBException::class)
-    fun multiGet(readOptions: ReadOptions, keys: Array<ByteArray>): Array<ByteArray?>
-
-    /** Read values in key order. Missing keys return null. Supply one column family per key. */
-    @Throws(RocksDBException::class)
-    fun multiGet(
-        readOptions: ReadOptions,
-        columnFamilyHandles: List<ColumnFamilyHandle>,
-        keys: Array<ByteArray>,
-    ): Array<ByteArray?>
 
     /**
      * This function is similar to
@@ -893,18 +874,6 @@ expect class Transaction : RocksObject {
         value: ByteBuffer,
         exclusive: Boolean
     ): GetStatus
-
-    /** Read values in key order and track the keys for update. Missing keys return null. */
-    @Throws(RocksDBException::class)
-    fun multiGetForUpdate(readOptions: ReadOptions, keys: Array<ByteArray>): Array<ByteArray?>
-
-    /** Read values in key order and track the keys for update. Missing keys return null. Supply one column family per key. */
-    @Throws(RocksDBException::class)
-    fun multiGetForUpdate(
-        readOptions: ReadOptions,
-        columnFamilyHandles: List<ColumnFamilyHandle>,
-        keys: Array<ByteArray>,
-    ): Array<ByteArray?>
 
     /**
      * A multi-key version of

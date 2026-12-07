@@ -503,9 +503,6 @@ actual class Transaction(
             }?.usePinnedSlice { it.toByteArray() }
         }
 
-    actual fun get(columnFamilyHandle: ColumnFamilyHandle, readOptions: ReadOptions, key: ByteArray): ByteArray? =
-        get(readOptions, columnFamilyHandle, key)
-
     actual fun get(readOptions: ReadOptions, key: ByteArray): ByteArray? =
         wrapWithNullErrorThrower { error ->
             checkOpenForRead(readOptions)
@@ -556,17 +553,6 @@ actual class Transaction(
 
     actual fun get(opt: ReadOptions, key: ByteBuffer, value: ByteBuffer): GetStatus =
         readIntoBuffer(key, value, notFoundMessage = "NotFound") { get(opt, it) }
-
-    @Throws(RocksDBException::class)
-    actual fun multiGet(readOptions: ReadOptions, keys: Array<ByteArray>): Array<ByteArray?> =
-        multiGetAsList(readOptions, keys.asList()).toTypedArray()
-
-    @Throws(RocksDBException::class)
-    actual fun multiGet(
-        readOptions: ReadOptions,
-        columnFamilyHandles: List<ColumnFamilyHandle>,
-        keys: Array<ByteArray>,
-    ): Array<ByteArray?> = multiGetAsList(readOptions, columnFamilyHandles, keys.asList()).toTypedArray()
 
     actual fun multiGetAsList(
         readOptions: ReadOptions,
@@ -789,17 +775,6 @@ actual class Transaction(
     ): GetStatus = readIntoBuffer(key, value) {
         getForUpdate(readOptions, it, exclusive)
     }
-
-    @Throws(RocksDBException::class)
-    actual fun multiGetForUpdate(readOptions: ReadOptions, keys: Array<ByteArray>): Array<ByteArray?> =
-        multiGetForUpdateAsList(readOptions, keys.asList()).toTypedArray()
-
-    @Throws(RocksDBException::class)
-    actual fun multiGetForUpdate(
-        readOptions: ReadOptions,
-        columnFamilyHandles: List<ColumnFamilyHandle>,
-        keys: Array<ByteArray>,
-    ): Array<ByteArray?> = multiGetForUpdateAsList(readOptions, columnFamilyHandles, keys.asList()).toTypedArray()
 
     actual fun multiGetForUpdateAsList(
         readOptions: ReadOptions,
