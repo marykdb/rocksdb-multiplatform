@@ -54,7 +54,7 @@ dependencies {
 }
 
 group = "io.maryk.rocksdb"
-version = "11.14.0-SNAPSHOT"
+version = "11.14.0"
 
 val rocksDBJVMVersion = "11.14.0"
 val rocksDBAndroidVersion = "11.14.0"
